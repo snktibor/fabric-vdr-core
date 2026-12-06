@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +17,7 @@ import io.github.snktibor.vdr.context.SsiServices;
 import io.github.snktibor.vdr.exception.VdrException;
 import io.github.snktibor.vdr.ledger.KeyRevision;
 import io.github.snktibor.vdr.ledger.RegistryEntry;
+import io.github.snktibor.vdr.logic.AnonCredsV1Service;
 import io.github.snktibor.vdr.logic.CheckedRevRegEntryGuard;
 import io.github.snktibor.vdr.logic.CredentialDefinitionService;
 import io.github.snktibor.vdr.logic.DidService;
@@ -31,6 +33,7 @@ import io.github.snktibor.vdr.model.DidDocument;
 import io.github.snktibor.vdr.model.RecordStatus;
 import io.github.snktibor.vdr.model.RevRegDefRecord;
 import io.github.snktibor.vdr.model.RevRegEntryRecord;
+import io.github.snktibor.vdr.model.RevStatusListRecord;
 import io.github.snktibor.vdr.model.SchemaRecord;
 import io.github.snktibor.vdr.util.JsonUtil;
 import java.nio.charset.StandardCharsets;
@@ -71,6 +74,9 @@ class VdrContractTest {
     private static final String GUARD_ID =
             ISSUER_DID + "/anoncreds/v2/REV_REG_DEF/018f6c08-1a72-7c40-9e15-2d84f3b0a6c7";
 
+    private static final String V1_REV_REG_DEF_ID =
+            ISSUER_DID + "/anoncreds/v1/REV_REG_DEF/018f6c09-7b31-7d02-8e44-5a6f1c2d3b4e";
+
     @Mock private SsiContext ctx;
 
     @Mock private SsiServices services;
@@ -86,6 +92,8 @@ class VdrContractTest {
     @Mock private RevRegEntryService revRegEntryService;
 
     @Mock private JwtValidator jwtValidator;
+
+    @Mock private AnonCredsV1Service anonCredsV1Service;
 
     @Mock private ChaincodeStub stub;
 
@@ -788,5 +796,126 @@ class VdrContractTest {
         final String result = contract.getRevRegEntry(ctx, REV_REG_DEF_ID);
 
         assertEquals(JsonUtil.toCanonicalJson(erecord), result);
+    }
+
+    /** Verifies the v1 credential definition transaction binds its own name into the token. */
+    @Test
+    void createCredDefV1RoutesToTheV1Service() {
+        final VdrContract contract = new VdrContract();
+        final String id =
+                ISSUER_DID + "/anoncreds/v1/PUBLIC_CRED_DEF/018f6c06-4d13-7b58-b0e2-3a91c4d7e2f0";
+        final String json = TestVectors.v1CredDefJson(ISSUER_DID, SCHEMA_ID);
+        stubSignerDid("jwt", ISSUER_DID, "createCredDefV1", id, json);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+
+        contract.createCredDefV1(ctx, id, json, "jwt");
+
+        verify(anonCredsV1Service).createCredDef(ISSUER_DID, id, json);
+    }
+
+    /** Verifies a v1 identifier reaches the v1 service and never the v2 one. */
+    @Test
+    void entryTransactionsRouteV1IdentifiersToTheV1Service() {
+        final VdrContract contract = new VdrContract();
+        final RevStatusListRecord list = statusList(2L);
+        when(ctx.getServices()).thenReturn(services);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+        when(anonCredsV1Service.getStatusList(V1_REV_REG_DEF_ID)).thenReturn(list);
+
+        final String result = contract.getRevRegEntry(ctx, V1_REV_REG_DEF_ID);
+
+        assertEquals(JsonUtil.toCanonicalJson(list), result);
+        verify(services, never()).getRevRegEntryService();
+    }
+
+    /** Verifies a v1 update takes the status list in the accumValue slot, under the same name. */
+    @Test
+    void updateRevRegEntryRoutesAV1StatusList() {
+        final VdrContract contract = new VdrContract();
+        final String json =
+                TestVectors.v1StatusListJson(ISSUER_DID, V1_REV_REG_DEF_ID, 4, "revoked", 0);
+        stubSignerDid("jwt", ISSUER_DID, "updateRevRegEntry", V1_REV_REG_DEF_ID, json);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+        when(anonCredsV1Service.updateStatusList(ISSUER_DID, V1_REV_REG_DEF_ID, json))
+                .thenReturn(statusList(1L));
+
+        contract.updateRevRegEntry(ctx, V1_REV_REG_DEF_ID, json, "jwt");
+
+        verify(anonCredsV1Service).updateStatusList(ISSUER_DID, V1_REV_REG_DEF_ID, json);
+        verify(services, never()).getRevRegEntryService();
+    }
+
+    /** Verifies a guarded v1 update answers in the {entry, guards} shape of the v2 one. */
+    @Test
+    void guardedUpdateOfAV1ListKeepsTheResponseShape() {
+        final VdrContract contract = new VdrContract();
+        final String json =
+                TestVectors.v1StatusListJson(ISSUER_DID, V1_REV_REG_DEF_ID, 4, "revoked", 0);
+        final String guardsJson = "[{\"revRegDefId\":\"" + GUARD_ID + "\",\"expectedVersion\":3}]";
+        stubSignerDid(
+                "jwt",
+                ISSUER_DID,
+                "updateRevRegEntryIfGuardsUnchanged",
+                V1_REV_REG_DEF_ID,
+                json,
+                guardsJson);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+        when(anonCredsV1Service.updateStatusListIfGuardsUnchanged(
+                        ISSUER_DID, V1_REV_REG_DEF_ID, json, guardsJson))
+                .thenReturn(
+                        new AnonCredsV1Service.GuardedStatusListUpdate(
+                                statusList(1L),
+                                List.of(new CheckedRevRegEntryGuard(GUARD_ID, 3L))));
+
+        final JsonNode response =
+                JsonUtil.readTree(
+                        contract.updateRevRegEntryIfGuardsUnchanged(
+                                ctx, V1_REV_REG_DEF_ID, json, guardsJson, "jwt"));
+
+        assertEquals(1L, response.get("entry").get("version").asLong());
+        assertEquals("[1,0,0,0]", response.get("entry").get("revocationList").toString());
+        assertEquals(GUARD_ID, response.get("guards").get(0).get("revRegDefId").asText());
+        assertEquals(3L, response.get("guards").get(0).get("checkedVersion").asLong());
+    }
+
+    /** Verifies a v1 history lists the status lists oldest first, each with its time. */
+    @Test
+    void getRevRegEntryHistoryRendersV1StatusLists() {
+        final VdrContract contract = new VdrContract();
+        final Instant first = Instant.parse("2026-07-12T10:00:00Z");
+        final Instant second = Instant.parse("2026-07-12T11:00:00Z");
+        when(ctx.getServices()).thenReturn(services);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+        when(anonCredsV1Service.getStatusListHistory(V1_REV_REG_DEF_ID))
+                .thenReturn(
+                        List.of(
+                                new KeyRevision<>("tx-1", first, false, statusList(0L)),
+                                new KeyRevision<>("tx-2", second, false, statusList(1L))));
+
+        final JsonNode history =
+                JsonUtil.readTree(contract.getRevRegEntryHistory(ctx, V1_REV_REG_DEF_ID));
+
+        assertEquals(2, history.size());
+        assertEquals("tx-1", history.get(0).get("txId").asText());
+        assertEquals(first.toString(), history.get(0).get("timestamp").asText());
+        assertEquals(0L, history.get(0).get("version").asLong());
+        assertEquals(second.toString(), history.get(1).get("timestamp").asText());
+        assertEquals(1L, history.get(1).get("version").asLong());
+        assertEquals("[1,0,0,0]", history.get(1).get("revocationList").toString());
+        assertEquals(
+                TestVectors.v1Point("revoked"), history.get(1).get("currentAccumulator").asText());
+        assertNull(history.get(1).get("accumValue"));
+    }
+
+    private static RevStatusListRecord statusList(final long version) {
+        return new RevStatusListRecord(
+                V1_REV_REG_DEF_ID,
+                ISSUER_DID,
+                JsonUtil.readTree(version == 0L ? "[0,0,0,0]" : "[1,0,0,0]"),
+                TestVectors.v1Point(version == 0L ? "genesis" : "revoked"),
+                1_783_850_400L,
+                version,
+                "2026-07-12T10:00:00Z",
+                "2026-07-12T10:00:00Z");
     }
 }

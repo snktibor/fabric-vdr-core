@@ -22,7 +22,16 @@ public final class LedgerNamespaces {
     /** Composite-key namespace for revocation registry definition records. */
     public static final String REV_REG_DEF = "REVREGDEF";
 
-    /** Composite-key namespace for revocation registry entry records. */
+    /** Composite-key namespace for v1-profile credential definition records. */
+    public static final String CRED_DEF_V1 = "CREDDEFV1";
+
+    /** Composite-key namespace for v1-profile revocation registry definition records. */
+    public static final String REV_REG_DEF_V1 = "REVREGDEFV1";
+
+    /**
+     * Composite-key namespace for revocation registry entry records, and for v1 revocation status
+     * lists, which share it so that one guard read serves both.
+     */
     public static final String REV_REG_ENTRY = "REVREGENTRY";
 
     /** Composite-key namespace for consumed DID-JWT token id (nonce) records. */

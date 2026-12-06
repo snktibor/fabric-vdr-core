@@ -1,11 +1,14 @@
 package io.github.snktibor.vdr.context;
 
 import io.github.snktibor.vdr.ledger.ChaincodeEventEmitter;
+import io.github.snktibor.vdr.ledger.CredDefV1Registry;
 import io.github.snktibor.vdr.ledger.CredentialDefinitionRegistry;
 import io.github.snktibor.vdr.ledger.DidRegistry;
 import io.github.snktibor.vdr.ledger.JwtNonceRegistry;
 import io.github.snktibor.vdr.ledger.RevRegDefRegistry;
+import io.github.snktibor.vdr.ledger.RevRegDefV1Registry;
 import io.github.snktibor.vdr.ledger.RevRegEntryRegistry;
+import io.github.snktibor.vdr.ledger.RevStatusListRegistry;
 import io.github.snktibor.vdr.ledger.SchemaRegistry;
 import java.time.Instant;
 import org.hyperledger.fabric.contract.Context;
@@ -52,6 +55,9 @@ public class SsiContext extends Context {
                         revRegDefRegistry,
                         revRegEntryRegistry,
                         jwtNonceRegistry,
+                        new CredDefV1Registry(stub),
+                        new RevRegDefV1Registry(stub),
+                        new RevStatusListRegistry(stub),
                         new ChaincodeEventEmitter(stub),
                         stub.getTxTimestamp());
     }

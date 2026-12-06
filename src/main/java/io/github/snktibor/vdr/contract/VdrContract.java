@@ -6,12 +6,15 @@ import io.github.snktibor.vdr.context.SsiContext;
 import io.github.snktibor.vdr.exception.VdrException;
 import io.github.snktibor.vdr.ledger.KeyRevision;
 import io.github.snktibor.vdr.ledger.RegistryEntry;
+import io.github.snktibor.vdr.logic.AnonCredsV1Service;
 import io.github.snktibor.vdr.logic.CheckedRevRegEntryGuard;
 import io.github.snktibor.vdr.logic.GuardedRevRegEntryUpdate;
+import io.github.snktibor.vdr.logic.ValidationService;
 import io.github.snktibor.vdr.model.CredentialDefinitionRecord;
 import io.github.snktibor.vdr.model.DidDocument;
 import io.github.snktibor.vdr.model.RevRegDefRecord;
 import io.github.snktibor.vdr.model.RevRegEntryRecord;
+import io.github.snktibor.vdr.model.RevStatusListRecord;
 import io.github.snktibor.vdr.model.SchemaRecord;
 import io.github.snktibor.vdr.util.JsonUtil;
 import java.util.List;
@@ -31,6 +34,11 @@ import org.hyperledger.fabric.shim.ChaincodeStub;
  * <p>Following the VDR 4-tier architecture, this layer contains NO business logic or direct ledger
  * I/O; instead, it delegates to {@link io.github.snktibor.vdr.logic.DidService} and other service
  * classes via {@link io.github.snktibor.vdr.context.SsiContext}.
+ *
+ * <p>Two object profiles share this contract. An identifier under {@code /anoncreds/v1/} names a
+ * v1-profile object (CL credential definition, CL_ACCUM registry, revocation status list) and is
+ * routed to {@link AnonCredsV1Service}; every other identifier takes the v2 path unchanged. The
+ * routing reads nothing from the ledger, see {@link ValidationService#isV1ObjectId}.
  */
 @Contract(name = "VdrContract")
 public class VdrContract implements ContractInterface {
@@ -262,9 +270,43 @@ public class VdrContract implements ContractInterface {
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String getCredDef(final SsiContext ctx, final String id) {
         return execute(
+                () -> {
+                    if (ValidationService.isV1ObjectId(id)) {
+                        return JsonUtil.toCanonicalJson(
+                                ctx.getServices().getAnonCredsV1Service().getCredDef(id));
+                    }
+                    return JsonUtil.toCanonicalJson(
+                            ctx.getServices().getCredentialDefinitionService().getCredDef(id));
+                });
+    }
+
+    /**
+     * Creates a v1-profile credential definition: the AnonCreds v1 object with a CL public key, as
+     * the v1 agent frameworks produce it. {@link #getCredDef} resolves it by the same identifier.
+     *
+     * @param ctx The custom SSI transaction context.
+     * @param id The identifier, {@code <issuer DID>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>}.
+     * @param credDefJson The v1 object: exactly {@code issuerId}, {@code schemaId}, {@code type}
+     *     ({@code CL}), {@code tag} and {@code value}; see {@link
+     *     ValidationService#requireCredDefV1}.
+     * @param jwt The JWT token containing the issuer claim for authentication and authorization.
+     * @return The canonical JSON of the stored record: the v1 object plus {@code id}, {@code
+     *     ownerId} and {@code createdAt}.
+     * @throws ChaincodeException If validation fails, the issuer does not match, the schema is
+     *     missing, the issuer DID is not active, or the ID is duplicated.
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String createCredDefV1(
+            final SsiContext ctx, final String id, final String credDefJson, final String jwt) {
+        return execute(
                 () ->
                         JsonUtil.toCanonicalJson(
-                                ctx.getServices().getCredentialDefinitionService().getCredDef(id)));
+                                ctx.getServices()
+                                        .getAnonCredsV1Service()
+                                        .createCredDef(
+                                                requireSignerDid(ctx, jwt, "createCredDefV1"),
+                                                id,
+                                                credDefJson)));
     }
 
     /**
@@ -341,9 +383,45 @@ public class VdrContract implements ContractInterface {
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String getRevRegDef(final SsiContext ctx, final String id) {
         return execute(
+                () -> {
+                    if (ValidationService.isV1ObjectId(id)) {
+                        return JsonUtil.toCanonicalJson(
+                                ctx.getServices().getAnonCredsV1Service().getRevRegDef(id));
+                    }
+                    return JsonUtil.toCanonicalJson(
+                            ctx.getServices().getRevRegDefService().getRevRegDef(id));
+                });
+    }
+
+    /**
+     * Creates a v1-profile revocation registry definition: the AnonCreds v1 CL_ACCUM object, tails
+     * file location and hash included. {@link #getRevRegDef} resolves it by the same identifier,
+     * and the registry's status lists go through the revocation registry entry transactions.
+     *
+     * @param ctx The custom SSI transaction context.
+     * @param id The identifier, {@code <issuer DID>/anoncreds/v1/REV_REG_DEF/<UUIDv7>}.
+     * @param revRegDefJson The v1 object: exactly {@code issuerId}, {@code revocDefType} ({@code
+     *     CL_ACCUM}), {@code credDefId}, {@code tag} and {@code value}; see {@link
+     *     ValidationService#requireRevRegDefV1}.
+     * @param jwt The JWT token containing the issuer claim for authentication and authorization.
+     * @return The canonical JSON of the stored record: the v1 object plus {@code id}, {@code
+     *     ownerId} and {@code createdAt}.
+     * @throws ChaincodeException If validation fails, the issuer does not match, the credential
+     *     definition is missing, foreign or not revocable, the issuer DID is not active, or the ID
+     *     is duplicated.
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String createRevRegDefV1(
+            final SsiContext ctx, final String id, final String revRegDefJson, final String jwt) {
+        return execute(
                 () ->
                         JsonUtil.toCanonicalJson(
-                                ctx.getServices().getRevRegDefService().getRevRegDef(id)));
+                                ctx.getServices()
+                                        .getAnonCredsV1Service()
+                                        .createRevRegDef(
+                                                requireSignerDid(ctx, jwt, "createRevRegDefV1"),
+                                                id,
+                                                revRegDefJson)));
     }
 
     /**
@@ -363,6 +441,11 @@ public class VdrContract implements ContractInterface {
      * canonical hex form) — never a bit-string of revoked indices — and is the only mutable record
      * type in the VDR. Only the owner of the parent revocation registry definition may create it.
      *
+     * <p>For a v1 registry ({@code revRegDefId} under {@code /anoncreds/v1/}) {@code accumValue}
+     * carries the revocation status list instead: a JSON object with exactly {@code issuerId},
+     * {@code revRegDefId}, {@code revocationList} and {@code currentAccumulator}. The registry adds
+     * {@code timestamp}, the transaction time in Unix seconds.
+     *
      * @param ctx The custom SSI transaction context.
      * @param revRegDefId The ID of the parent revocation registry definition, which is also the
      *     entry's own identity: exactly one entry exists per definition.
@@ -381,6 +464,15 @@ public class VdrContract implements ContractInterface {
             final String jwt) {
         return execute(
                 () -> {
+                    if (ValidationService.isV1ObjectId(revRegDefId)) {
+                        return JsonUtil.toCanonicalJson(
+                                ctx.getServices()
+                                        .getAnonCredsV1Service()
+                                        .createStatusList(
+                                                requireSignerDid(ctx, jwt, "createRevRegEntry"),
+                                                revRegDefId,
+                                                accumValue));
+                    }
                     final RevRegEntryRecord revRegEntryRecord =
                             ctx.getServices()
                                     .getRevRegEntryService()
@@ -398,6 +490,11 @@ public class VdrContract implements ContractInterface {
      * key are serialized by Fabric MVCC validation. Only the owner of the parent revocation
      * registry definition may update the entry.
      *
+     * <p>For a v1 registry ({@code revRegDefId} under {@code /anoncreds/v1/}) {@code accumValue}
+     * carries the revocation status list instead: a JSON object with exactly {@code issuerId},
+     * {@code revRegDefId}, {@code revocationList} and {@code currentAccumulator}. The registry adds
+     * {@code timestamp}, the transaction time in Unix seconds.
+     *
      * @param ctx The custom SSI transaction context.
      * @param revRegDefId The ID of the parent revocation registry definition whose entry to update.
      * @param accumValue The replacement accumulator value computed off chain by the issuer: a
@@ -414,14 +511,24 @@ public class VdrContract implements ContractInterface {
             final String accumValue,
             final String jwt) {
         return execute(
-                () ->
-                        JsonUtil.toCanonicalJson(
+                () -> {
+                    if (ValidationService.isV1ObjectId(revRegDefId)) {
+                        return JsonUtil.toCanonicalJson(
                                 ctx.getServices()
-                                        .getRevRegEntryService()
-                                        .updateRevRegEntry(
+                                        .getAnonCredsV1Service()
+                                        .updateStatusList(
                                                 requireSignerDid(ctx, jwt, "updateRevRegEntry"),
                                                 revRegDefId,
-                                                accumValue)));
+                                                accumValue));
+                    }
+                    return JsonUtil.toCanonicalJson(
+                            ctx.getServices()
+                                    .getRevRegEntryService()
+                                    .updateRevRegEntry(
+                                            requireSignerDid(ctx, jwt, "updateRevRegEntry"),
+                                            revRegDefId,
+                                            accumValue));
+                });
     }
 
     /**
@@ -441,6 +548,13 @@ public class VdrContract implements ContractInterface {
      * same entry submits as its own expected version. Each {@code guards[i].checkedVersion} is the
      * version that guard was tested against, the value a later update submits to guard that
      * registry again. For a self-guard the two differ by exactly one, and swapping them fails.
+     *
+     * <p>For a v1 registry ({@code revRegDefId} under {@code /anoncreds/v1/}) {@code accumValue}
+     * carries the revocation status list instead: a JSON object with exactly {@code issuerId},
+     * {@code revRegDefId}, {@code revocationList} and {@code currentAccumulator}. The registry adds
+     * {@code timestamp}, the transaction time in Unix seconds. A guard may name a registry of
+     * either profile, whatever the profile of the target: it compares versions only, and both kinds
+     * of record carry one.
      *
      * @param ctx The custom SSI transaction context.
      * @param revRegDefId The ID of the parent revocation registry definition whose entry to update.
@@ -468,6 +582,20 @@ public class VdrContract implements ContractInterface {
             final String jwt) {
         return execute(
                 () -> {
+                    if (ValidationService.isV1ObjectId(revRegDefId)) {
+                        final AnonCredsV1Service.GuardedStatusListUpdate update =
+                                ctx.getServices()
+                                        .getAnonCredsV1Service()
+                                        .updateStatusListIfGuardsUnchanged(
+                                                requireSignerDid(
+                                                        ctx,
+                                                        jwt,
+                                                        "updateRevRegEntryIfGuardsUnchanged"),
+                                                revRegDefId,
+                                                accumValue,
+                                                guardsJson);
+                        return guardedResponse(update.entry(), update.checkedGuards());
+                    }
                     final GuardedRevRegEntryUpdate update =
                             ctx.getServices()
                                     .getRevRegEntryService()
@@ -477,21 +605,32 @@ public class VdrContract implements ContractInterface {
                                             revRegDefId,
                                             accumValue,
                                             guardsJson);
-                    final ArrayNode guards = JsonUtil.arrayNode();
-                    for (final CheckedRevRegEntryGuard guard : update.getCheckedGuards()) {
-                        final ObjectNode item = JsonUtil.objectNode();
-                        item.put("revRegDefId", guard.getRevRegDefId());
-                        // The version the service read out of world state, not the one submitted.
-                        item.put("checkedVersion", guard.getCheckedVersion());
-                        guards.add(item);
-                    }
-                    final ObjectNode response = JsonUtil.objectNode();
-                    response.set(
-                            "entry",
-                            JsonUtil.readTree(JsonUtil.toCanonicalJson(update.getEntry())));
-                    response.set("guards", guards);
-                    return JsonUtil.toCanonicalJson(response);
+                    return guardedResponse(update.getEntry(), update.getCheckedGuards());
                 });
+    }
+
+    /**
+     * Renders a guarded update's response: the updated record under {@code entry}, and one {@code
+     * revRegDefId}/{@code checkedVersion} pair per guard in submission order.
+     *
+     * @param entry the updated record of either profile
+     * @param checkedGuards the guards that passed
+     * @return canonical JSON response
+     */
+    private String guardedResponse(
+            final Object entry, final List<CheckedRevRegEntryGuard> checkedGuards) {
+        final ArrayNode guards = JsonUtil.arrayNode();
+        for (final CheckedRevRegEntryGuard guard : checkedGuards) {
+            final ObjectNode item = JsonUtil.objectNode();
+            item.put("revRegDefId", guard.getRevRegDefId());
+            // The version the service read out of world state, not the one submitted.
+            item.put("checkedVersion", guard.getCheckedVersion());
+            guards.add(item);
+        }
+        final ObjectNode response = JsonUtil.objectNode();
+        response.set("entry", JsonUtil.readTree(JsonUtil.toCanonicalJson(entry)));
+        response.set("guards", guards);
+        return JsonUtil.toCanonicalJson(response);
     }
 
     /**
@@ -506,11 +645,16 @@ public class VdrContract implements ContractInterface {
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String getRevRegEntry(final SsiContext ctx, final String revRegDefId) {
         return execute(
-                () ->
-                        JsonUtil.toCanonicalJson(
+                () -> {
+                    if (ValidationService.isV1ObjectId(revRegDefId)) {
+                        return JsonUtil.toCanonicalJson(
                                 ctx.getServices()
-                                        .getRevRegEntryService()
-                                        .getRevRegEntry(revRegDefId)));
+                                        .getAnonCredsV1Service()
+                                        .getStatusList(revRegDefId));
+                    }
+                    return JsonUtil.toCanonicalJson(
+                            ctx.getServices().getRevRegEntryService().getRevRegEntry(revRegDefId));
+                });
     }
 
     /**
@@ -525,6 +669,11 @@ public class VdrContract implements ContractInterface {
      * null} for both record fields. An empty array means no entry was ever created for the
      * definition.
      *
+     * <p>For a v1 registry each element carries the status list instead of the accumulator: {@code
+     * txId}, {@code timestamp}, {@code deleted}, {@code revocationList}, {@code currentAccumulator}
+     * and {@code version}. A resolver asked for the list valid at a time takes the last element
+     * whose {@code timestamp} is not later than that time.
+     *
      * @param ctx The custom SSI transaction context.
      * @param revRegDefId The ID of the parent revocation registry definition whose entry history to
      *     retrieve.
@@ -534,6 +683,12 @@ public class VdrContract implements ContractInterface {
     public String getRevRegEntryHistory(final SsiContext ctx, final String revRegDefId) {
         return execute(
                 () -> {
+                    if (ValidationService.isV1ObjectId(revRegDefId)) {
+                        return statusListHistory(
+                                ctx.getServices()
+                                        .getAnonCredsV1Service()
+                                        .getStatusListHistory(revRegDefId));
+                    }
                     final List<KeyRevision<RevRegEntryRecord>> revisions =
                             ctx.getServices()
                                     .getRevRegEntryService()
@@ -559,6 +714,36 @@ public class VdrContract implements ContractInterface {
                     }
                     return JsonUtil.toCanonicalJson(results);
                 });
+    }
+
+    /**
+     * Renders a v1 status list history in the envelope of the v2 one: {@code txId}, {@code
+     * timestamp} and {@code deleted}, then the list's own fields, JSON null on a tombstone.
+     *
+     * @param revisions revisions oldest first
+     * @return canonical JSON array
+     */
+    private String statusListHistory(final List<KeyRevision<RevStatusListRecord>> revisions) {
+        final ArrayNode results = JsonUtil.arrayNode();
+        for (final KeyRevision<RevStatusListRecord> revision : revisions) {
+            final ObjectNode item = JsonUtil.objectNode();
+            item.put("txId", revision.getTxId());
+            item.put(
+                    "timestamp",
+                    revision.getTimestamp() == null ? null : revision.getTimestamp().toString());
+            item.put("deleted", revision.isDeleted());
+            if (revision.isDeleted()) {
+                item.putNull("revocationList");
+                item.putNull("currentAccumulator");
+                item.putNull("version");
+            } else {
+                item.set("revocationList", revision.getValue().revocationList());
+                item.put("currentAccumulator", revision.getValue().currentAccumulator());
+                item.put("version", revision.getValue().version());
+            }
+            results.add(item);
+        }
+        return JsonUtil.toCanonicalJson(results);
     }
 
     /**

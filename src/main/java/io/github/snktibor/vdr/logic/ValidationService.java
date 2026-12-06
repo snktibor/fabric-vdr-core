@@ -37,6 +37,31 @@ public class ValidationService {
     // segment versions the AnonCreds OBJECT SHAPES, not this registry's method specification — the
     // registered methods sit at v0 (legacy Indy-era shapes) while this registry publishes v2 ones.
     private static final String ANONCREDS_PATH = "/anoncreds/v2/";
+    // The v1 profile: CL credential definitions, CL_ACCUM revocation registries and revocation
+    // status lists in the shapes of the AnonCreds v1 specification.
+    private static final String ANONCREDS_V1_PATH = "/anoncreds/v1/";
+
+    // Formal bounds of the v1 profile. The chain checks shapes, never the cryptography.
+    private static final java.util.regex.Pattern V1_DECIMAL =
+            java.util.regex.Pattern.compile("^[0-9]{1,2048}$");
+    // Points as the v1 libraries print them: space-separated hex groups ("1 0BB… 1 22A… 2 095…").
+    private static final java.util.regex.Pattern V1_POINT =
+            java.util.regex.Pattern.compile("^[0-9A-Fa-f]+( [0-9A-Fa-f]+)*$");
+    private static final int V1_POINT_MAX = 1024;
+    // A base58 SHA-256 digest is 43 or 44 characters.
+    private static final java.util.regex.Pattern V1_TAILS_HASH =
+            java.util.regex.Pattern.compile("^[1-9A-HJ-NP-Za-km-z]{1,64}$");
+    private static final int V1_TEXT_MAX = 2048;
+
+    /**
+     * Largest {@code maxCredNum} the v1 profile accepts. Each status list write carries one entry
+     * per credential, so the bound caps a single write and every revision the history keeps.
+     */
+    static final long V1_MAX_CRED_NUM = 32_768L;
+
+    private static final List<String> V1_PRIMARY_FIELDS = List.of("n", "r", "rctxt", "s", "z");
+    private static final List<String> V1_REVOCATION_FIELDS =
+            List.of("g", "g_dash", "h", "h0", "h1", "h2", "h_cap", "htilde", "pk", "u", "y");
 
     // Compressed BLS12-381 points in ZCash encoding, as lowercase hex: G1 = 48 bytes / 96 chars,
     // G2 = 96 bytes / 192 chars. Lowercase-only keeps ledger JSON byte-stable; base64, 0x-prefixed,
@@ -131,9 +156,51 @@ public class ValidationService {
      */
     public String requireValidObjectId(
             final String value, final String objectType, final String fieldName) {
+        return requireObjectId(value, ANONCREDS_PATH, objectType, fieldName);
+    }
+
+    /**
+     * Validates a v1-profile object identifier: the same grammar as {@link #requireValidObjectId},
+     * with {@code /anoncreds/v1/} as the AnonCreds path.
+     *
+     * @param value the raw input identifier to validate
+     * @param objectType the required object-type token (see {@link AnonCredsObjectTypes})
+     * @param fieldName the logical name of the field
+     * @return the trimmed, non-blank, and fully validated identifier string
+     * @throws VdrException on the same conditions as {@link #requireValidObjectId}
+     */
+    public String requireValidV1ObjectId(
+            final String value, final String objectType, final String fieldName) {
+        return requireObjectId(value, ANONCREDS_V1_PATH, objectType, fieldName);
+    }
+
+    /**
+     * Tells whether an identifier names a v1-profile object, from its version segment alone.
+     *
+     * <p>The contract routes on this before any ledger read, so a v2 identifier takes exactly the
+     * path it took before the v1 profile existed. No v2 identifier can match: its version segment
+     * is fixed to {@code v2} at creation, and a DID holds no {@code /}.
+     *
+     * @param id raw identifier, possibly null
+     * @return true if the path after the issuer DID starts with {@code /anoncreds/v1/}
+     */
+    public static boolean isV1ObjectId(final String id) {
+        if (id == null) {
+            return false;
+        }
+        final String trimmed = id.trim();
+        final int pathStart = trimmed.indexOf('/');
+        return pathStart > 0 && trimmed.startsWith(ANONCREDS_V1_PATH, pathStart);
+    }
+
+    private String requireObjectId(
+            final String value,
+            final String anonCredsPath,
+            final String objectType,
+            final String fieldName) {
         final String normalized = requireNotBlank(value, fieldName);
         final String expectedPrefix =
-                requireIssuerDidOf(normalized, fieldName) + ANONCREDS_PATH + objectType + "/";
+                requireIssuerDidOf(normalized, fieldName) + anonCredsPath + objectType + "/";
 
         if (!normalized.startsWith(expectedPrefix)) {
             throw VdrException.invalid(
@@ -389,9 +456,10 @@ public class ValidationService {
     /**
      * Requires a {@code type} value to be one of the allowlisted identifiers.
      *
-     * <p>An allowlist (never a blocklist) keeps retired or foreign scheme names — e.g. AnonCreds v1
-     * constructs like {@code CL_ACCUM} — illegal by construction. See {@link VdrTypes} for where
-     * the legal identifiers come from.
+     * <p>An allowlist (never a blocklist) keeps retired or foreign scheme names illegal by
+     * construction. The v2 allowlists hold no AnonCreds v1 name such as {@code CL_ACCUM}; v1
+     * objects take their own path and their own validators. See {@link VdrTypes} for where the
+     * legal identifiers come from.
      *
      * @param value raw type value
      * @param allowedTypes legal identifiers for the entity being validated
@@ -478,6 +546,232 @@ public class ValidationService {
         }
         requireCompressedG2Hex(key.asText(), fieldName + "." + REVOCATION_VERIFYING_KEY_FIELD);
         return node;
+    }
+
+    /**
+     * Parses and validates a v1 credential definition, the AnonCreds v1 object with exactly {@code
+     * issuerId}, {@code schemaId}, {@code type}, {@code tag} and {@code value}.
+     *
+     * <p>{@code type} must be {@value VdrTypes#CRED_DEF_CL}. {@code value} holds {@code primary}
+     * and, for a revocable definition, {@code revocation}, each with exactly the fields the v1
+     * specification lists. The check is formal: field sets, JSON types, decimal strings for the CL
+     * public key and hex-group strings for the revocation points, all within length bounds. An
+     * unknown field anywhere is rejected, so nothing is stored that this method did not check. The
+     * payload is read strictly: the token signs its literal text, so it must have one reading.
+     *
+     * @param json raw credential definition JSON
+     * @return the validated object, ready to be stored as it is
+     * @throws VdrException if any rule above is broken
+     */
+    public JsonNode requireCredDefV1(final String json) {
+        final String section = "credDef";
+        final JsonNode node = readV1Object(json, section);
+        requireFields(node, section, List.of("issuerId", "schemaId", "tag", "type", "value"));
+        requireValidDid(requireV1Text(node, "issuerId", section), section + ".issuerId");
+        requireV1Text(node, "schemaId", section);
+        requireV1Constant(node, "type", VdrTypes.CRED_DEF_CL, section);
+        requireV1Text(node, "tag", section);
+
+        final JsonNode value = requireV1Object(node, "value", section);
+        if (value.has("revocation")) {
+            requireFields(value, section + ".value", List.of("primary", "revocation"));
+            final JsonNode revocation = requireV1Object(value, "revocation", section + ".value");
+            requireFields(revocation, section + ".value.revocation", V1_REVOCATION_FIELDS);
+            for (final String field : V1_REVOCATION_FIELDS) {
+                requireV1Point(revocation, field, section + ".value.revocation");
+            }
+        } else {
+            requireFields(value, section + ".value", List.of("primary"));
+        }
+
+        final String primarySection = section + ".value.primary";
+        final JsonNode primary = requireV1Object(value, "primary", section + ".value");
+        requireFields(primary, primarySection, V1_PRIMARY_FIELDS);
+        for (final String field : List.of("n", "rctxt", "s", "z")) {
+            requireV1Matching(primary, field, primarySection, V1_DECIMAL, "a decimal string");
+        }
+        final JsonNode r = requireV1Object(primary, "r", primarySection);
+        if (r.isEmpty()) {
+            throw VdrException.invalid(primarySection + ".r must not be empty");
+        }
+        final Iterator<String> attributes = r.fieldNames();
+        while (attributes.hasNext()) {
+            final String attribute = attributes.next();
+            if (JsonUtil.trimToNull(attribute) == null || attribute.length() > V1_TEXT_MAX) {
+                throw VdrException.invalid(primarySection + ".r has a blank or too long key");
+            }
+            requireV1Matching(r, attribute, primarySection + ".r", V1_DECIMAL, "a decimal string");
+        }
+        return node;
+    }
+
+    /**
+     * Parses and validates a v1 revocation registry definition, the AnonCreds v1 object with
+     * exactly {@code issuerId}, {@code revocDefType}, {@code credDefId}, {@code tag} and {@code
+     * value}.
+     *
+     * <p>{@code revocDefType} must be {@value VdrTypes#REV_REG_CL_ACCUM}. {@code value} holds
+     * exactly {@code publicKeys} (exactly {@code accumKey}, itself exactly {@code z}), {@code
+     * maxCredNum} (an integer from 1 to {@value #V1_MAX_CRED_NUM}), {@code tailsLocation} and
+     * {@code tailsHash} (base58). Same formal scope and strict reading as {@link
+     * #requireCredDefV1}.
+     *
+     * @param json raw revocation registry definition JSON
+     * @return the validated object, ready to be stored as it is
+     * @throws VdrException if any rule above is broken
+     */
+    public JsonNode requireRevRegDefV1(final String json) {
+        final String section = "revRegDef";
+        final JsonNode node = readV1Object(json, section);
+        requireFields(
+                node, section, List.of("credDefId", "issuerId", "revocDefType", "tag", "value"));
+        requireValidDid(requireV1Text(node, "issuerId", section), section + ".issuerId");
+        requireV1Constant(node, "revocDefType", VdrTypes.REV_REG_CL_ACCUM, section);
+        requireV1Text(node, "credDefId", section);
+        requireV1Text(node, "tag", section);
+
+        final String valueSection = section + ".value";
+        final JsonNode value = requireV1Object(node, "value", section);
+        requireFields(
+                value,
+                valueSection,
+                List.of("maxCredNum", "publicKeys", "tailsHash", "tailsLocation"));
+        final JsonNode publicKeys = requireV1Object(value, "publicKeys", valueSection);
+        requireFields(publicKeys, valueSection + ".publicKeys", List.of("accumKey"));
+        final JsonNode accumKey =
+                requireV1Object(publicKeys, "accumKey", valueSection + ".publicKeys");
+        requireFields(accumKey, valueSection + ".publicKeys.accumKey", List.of("z"));
+        requireV1Point(accumKey, "z", valueSection + ".publicKeys.accumKey");
+
+        final JsonNode maxCredNum = value.get("maxCredNum");
+        if (!maxCredNum.isIntegralNumber()
+                || !maxCredNum.canConvertToLong()
+                || maxCredNum.longValue() < 1L
+                || maxCredNum.longValue() > V1_MAX_CRED_NUM) {
+            throw VdrException.invalid(
+                    valueSection + ".maxCredNum must be an integer from 1 to " + V1_MAX_CRED_NUM);
+        }
+        requireV1Text(value, "tailsLocation", valueSection);
+        requireV1Matching(value, "tailsHash", valueSection, V1_TAILS_HASH, "a base58 string");
+        return node;
+    }
+
+    /**
+     * Parses and validates a v1 revocation status list as an issuer submits it: exactly {@code
+     * issuerId}, {@code revRegDefId}, {@code revocationList} and {@code currentAccumulator}.
+     *
+     * <p>{@code timestamp} is not accepted: the registry sets it from the transaction. {@code
+     * revocationList} must be a non-empty array of the integers 0 and 1, at most {@value
+     * #V1_MAX_CRED_NUM} long; its length against the registry's {@code maxCredNum} is checked by
+     * the caller, which holds the definition. Same formal scope and strict reading as {@link
+     * #requireCredDefV1}.
+     *
+     * @param json raw status list JSON
+     * @return the validated object
+     * @throws VdrException if any rule above is broken
+     */
+    public JsonNode requireStatusListV1(final String json) {
+        final String section = "statusList";
+        final JsonNode node = readV1Object(json, section);
+        requireFields(
+                node,
+                section,
+                List.of("currentAccumulator", "issuerId", "revRegDefId", "revocationList"));
+        requireValidDid(requireV1Text(node, "issuerId", section), section + ".issuerId");
+        requireV1Text(node, "revRegDefId", section);
+        requireV1Point(node, "currentAccumulator", section);
+
+        final JsonNode list = node.get("revocationList");
+        if (!list.isArray() || list.isEmpty() || list.size() > V1_MAX_CRED_NUM) {
+            throw VdrException.invalid(
+                    section
+                            + ".revocationList must be an array of 1 to "
+                            + V1_MAX_CRED_NUM
+                            + " entries");
+        }
+        for (final JsonNode bit : list) {
+            if (!bit.isIntegralNumber() || (bit.longValue() != 0L && bit.longValue() != 1L)) {
+                throw VdrException.invalid(section + ".revocationList may contain only 0 and 1");
+            }
+        }
+        return node;
+    }
+
+    private JsonNode readV1Object(final String json, final String section) {
+        final JsonNode node = JsonUtil.readStrictTree(json);
+        if (!node.isObject()) {
+            throw VdrException.invalid(section + " must be a JSON object");
+        }
+        return node;
+    }
+
+    /** Requires {@code node} to hold exactly the named fields, no more and no fewer. */
+    private void requireFields(
+            final JsonNode node, final String section, final List<String> fields) {
+        if (node.size() != fields.size() || !fields.stream().allMatch(node::has)) {
+            throw VdrException.invalid(
+                    section + " must contain exactly the fields " + String.join(", ", fields));
+        }
+    }
+
+    private JsonNode requireV1Object(
+            final JsonNode node, final String field, final String section) {
+        final JsonNode value = node.get(field);
+        if (!value.isObject()) {
+            throw VdrException.invalid(section + "." + field + " must be a JSON object");
+        }
+        return value;
+    }
+
+    private String requireV1Text(final JsonNode node, final String field, final String section) {
+        final JsonNode value = node.get(field);
+        if (!value.isTextual()
+                || JsonUtil.trimToNull(value.asText()) == null
+                || value.asText().length() > V1_TEXT_MAX) {
+            throw VdrException.invalid(
+                    section
+                            + "."
+                            + field
+                            + " must be a non-blank string of at most "
+                            + V1_TEXT_MAX
+                            + " characters");
+        }
+        return value.asText();
+    }
+
+    private void requireV1Constant(
+            final JsonNode node, final String field, final String expected, final String section) {
+        final JsonNode value = node.get(field);
+        if (!value.isTextual() || !expected.equals(value.asText())) {
+            throw VdrException.invalid(section + "." + field + " must be '" + expected + "'");
+        }
+    }
+
+    private void requireV1Point(final JsonNode node, final String field, final String section) {
+        final JsonNode value = node.get(field);
+        if (!value.isTextual()
+                || value.asText().length() > V1_POINT_MAX
+                || !V1_POINT.matcher(value.asText()).matches()) {
+            throw VdrException.invalid(
+                    section
+                            + "."
+                            + field
+                            + " must be space-separated hex groups of at most "
+                            + V1_POINT_MAX
+                            + " characters");
+        }
+    }
+
+    private void requireV1Matching(
+            final JsonNode node,
+            final String field,
+            final String section,
+            final java.util.regex.Pattern pattern,
+            final String description) {
+        final JsonNode value = node.get(field);
+        if (!value.isTextual() || !pattern.matcher(value.asText()).matches()) {
+            throw VdrException.invalid(section + "." + field + " must be " + description);
+        }
     }
 
     /**

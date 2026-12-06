@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.mock;
 
 import io.github.snktibor.vdr.ledger.ChaincodeEventEmitter;
+import io.github.snktibor.vdr.ledger.CredDefV1Registry;
 import io.github.snktibor.vdr.ledger.CredentialDefinitionRegistry;
 import io.github.snktibor.vdr.ledger.DidRegistry;
 import io.github.snktibor.vdr.ledger.JwtNonceRegistry;
 import io.github.snktibor.vdr.ledger.RevRegDefRegistry;
+import io.github.snktibor.vdr.ledger.RevRegDefV1Registry;
 import io.github.snktibor.vdr.ledger.RevRegEntryRegistry;
+import io.github.snktibor.vdr.ledger.RevStatusListRegistry;
 import io.github.snktibor.vdr.ledger.SchemaRegistry;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -40,6 +43,9 @@ class SsiServicesTest {
                         revRegDefRegistry,
                         revRegEntryRegistry,
                         jwtNonceRegistry,
+                        mock(CredDefV1Registry.class),
+                        mock(RevRegDefV1Registry.class),
+                        mock(RevStatusListRegistry.class),
                         eventEmitter,
                         Instant.parse("2026-07-12T10:15:30Z"));
 
@@ -49,5 +55,6 @@ class SsiServicesTest {
         assertNotNull(services.getCredentialDefinitionService());
         assertNotNull(services.getRevRegDefService());
         assertNotNull(services.getRevRegEntryService());
+        assertNotNull(services.getAnonCredsV1Service());
     }
 }

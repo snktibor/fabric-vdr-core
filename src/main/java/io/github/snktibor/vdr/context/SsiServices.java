@@ -1,12 +1,16 @@
 package io.github.snktibor.vdr.context;
 
 import io.github.snktibor.vdr.ledger.ChaincodeEventEmitter;
+import io.github.snktibor.vdr.ledger.CredDefV1Registry;
 import io.github.snktibor.vdr.ledger.CredentialDefinitionRegistry;
 import io.github.snktibor.vdr.ledger.DidRegistry;
 import io.github.snktibor.vdr.ledger.JwtNonceRegistry;
 import io.github.snktibor.vdr.ledger.RevRegDefRegistry;
+import io.github.snktibor.vdr.ledger.RevRegDefV1Registry;
 import io.github.snktibor.vdr.ledger.RevRegEntryRegistry;
+import io.github.snktibor.vdr.ledger.RevStatusListRegistry;
 import io.github.snktibor.vdr.ledger.SchemaRegistry;
+import io.github.snktibor.vdr.logic.AnonCredsV1Service;
 import io.github.snktibor.vdr.logic.AuthorizationService;
 import io.github.snktibor.vdr.logic.CredentialDefinitionService;
 import io.github.snktibor.vdr.logic.DidService;
@@ -34,6 +38,7 @@ public class SsiServices {
     private final CredentialDefinitionService credentialDefinitionService;
     private final RevRegDefService revRegDefService;
     private final RevRegEntryService revRegEntryService;
+    private final AnonCredsV1Service anonCredsV1Service;
 
     /**
      * Builds the service graph for one transaction using transaction-scoped registries.
@@ -50,6 +55,9 @@ public class SsiServices {
      * @param revRegDefRegistry revocation registry definition data access component
      * @param revRegEntryRegistry revocation registry entry data access component
      * @param jwtNonceRegistry consumed JWT token id data access component
+     * @param credDefV1Registry v1-profile credential definition data access component
+     * @param revRegDefV1Registry v1-profile revocation registry definition data access component
+     * @param statusListRegistry v1 revocation status list data access component
      * @param eventEmitter chaincode event emitter shared by all mutating services
      * @param txTimestamp client-declared transaction time shared by all mutating services
      */
@@ -60,6 +68,9 @@ public class SsiServices {
             final RevRegDefRegistry revRegDefRegistry,
             final RevRegEntryRegistry revRegEntryRegistry,
             final JwtNonceRegistry jwtNonceRegistry,
+            final CredDefV1Registry credDefV1Registry,
+            final RevRegDefV1Registry revRegDefV1Registry,
+            final RevStatusListRegistry statusListRegistry,
             final ChaincodeEventEmitter eventEmitter,
             final Instant txTimestamp) {
         // Cross-cutting services first, then domain services that depend on them.
@@ -105,6 +116,18 @@ public class SsiServices {
                         revRegDefRegistry,
                         authorizationService,
                         validationService,
+                        eventEmitter,
+                        txTimestamp);
+        this.anonCredsV1Service =
+                new AnonCredsV1Service(
+                        credDefV1Registry,
+                        revRegDefV1Registry,
+                        statusListRegistry,
+                        schemaRegistry,
+                        didService,
+                        authorizationService,
+                        validationService,
+                        revRegEntryService,
                         eventEmitter,
                         txTimestamp);
     }
@@ -161,5 +184,14 @@ public class SsiServices {
      */
     public RevRegEntryService getRevRegEntryService() {
         return revRegEntryService;
+    }
+
+    /**
+     * Returns the v1-profile service.
+     *
+     * @return the service for CL credential definitions, CL_ACCUM registries and status lists
+     */
+    public AnonCredsV1Service getAnonCredsV1Service() {
+        return anonCredsV1Service;
     }
 }

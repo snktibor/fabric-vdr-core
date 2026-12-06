@@ -11,10 +11,10 @@ package io.github.snktibor.vdr.logic;
  * in.
  *
  * <p>{@code PUBLIC_CRED_DEF} is deliberately preferred over the {@code CLAIM_DEF} token of {@code
- * did:indy}: the latter is Indy ledger transaction vocabulary for a CL-signature credential
- * definition, an AnonCreds v1 construct this registry rejects by construction (see {@link
- * VdrTypes}). {@code PUBLIC_CRED_DEF} also states what is actually published — only the public half
- * of the credential definition ever reaches the ledger.
+ * did:indy}: the latter is Indy ledger transaction vocabulary, not a name for the object. {@code
+ * PUBLIC_CRED_DEF} states what is actually published — only the public half of the credential
+ * definition ever reaches the ledger. The tokens are the same in both profiles; the version segment
+ * ({@code v2} or {@code v1}) is what tells the object shapes apart.
  */
 public final class AnonCredsObjectTypes {
 

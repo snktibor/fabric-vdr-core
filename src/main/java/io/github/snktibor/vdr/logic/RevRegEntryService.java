@@ -202,6 +202,32 @@ public class RevRegEntryService {
     }
 
     /**
+     * Checks a guard list for a write that is not a v2 entry: the v1 status list update.
+     *
+     * <p>Each guard goes through {@link #checkGuardUnchanged}, exactly as in {@link
+     * #updateRevRegEntryIfGuardsUnchanged}, so both profiles share one comparison and one set of
+     * reads. The caller passes its target as an entry record carrying only the identifier and the
+     * pre-mutation version, which is all a self-guard looks at.
+     *
+     * @param guards parsed guard list
+     * @param targetRevRegDefId identifier of the registry the caller updates
+     * @param target the caller's target, as identifier and version
+     * @return the guards with the versions read for them, in submission order
+     * @throws VdrException {@code NOT_FOUND} if a guarded registry is missing, or {@code
+     *     FAILED_PRECONDITION} if one stands at a different version
+     */
+    List<CheckedRevRegEntryGuard> checkGuards(
+            final List<RevRegEntryGuard> guards,
+            final String targetRevRegDefId,
+            final RevRegEntryRecord target) {
+        final List<CheckedRevRegEntryGuard> checkedGuards = new ArrayList<>();
+        for (final RevRegEntryGuard guard : guards) {
+            checkedGuards.add(checkGuardUnchanged(guard, targetRevRegDefId, target));
+        }
+        return checkedGuards;
+    }
+
+    /**
      * Reads one guarded entry inside the transaction and requires it to stand at the pinned
      * version.
      *
