@@ -4,15 +4,15 @@
 
 | | |
 |---|---|
-| **Version** | 0.3.2 |
-| **Date** | 2026-11-01 |
+| **Version** | 0.4.0 |
+| **Date** | 2026-12-06 |
 | **Verifiable Data Registry** | A Hyperledger Fabric channel running the `VdrContract` chaincode |
-| **AnonCreds object model** | AnonCreds v2. No normative v2 object data model exists, so the shapes are pinned to `credx` (see [§2](#2-status-of-this-document)) |
+| **AnonCreds object model** | AnonCreds v2. No normative v2 object data model exists, so the shapes are pinned to `credx` (see [§2](#2-status-of-this-document)). AnonCreds v1 through the v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) |
 | **Reference implementation** | [`fabric-vdr-core`](https://github.com/snktibor/fabric-vdr-core), the repository that holds this document |
 | **Editors** | _To be completed before registry submission._ |
 | **Repository** | `docs/anoncreds-method.md` in the `fabric-vdr-core` repository |
 
-> **Object shapes in this specification are pinned to `hyperledger/anoncreds-v2-rs`, crate `credx` version `0.2.1`, commit `691297a7f9ffcc1f51a5d30741086402d64544c9`.** Every encoding and every RECOMMENDED JSON shape below comes from serializing that build's own structures, not from prose. See [§2.4](#24-what-this-specification-pins-instead).
+> **The v2 object shapes in this specification are pinned to `hyperledger/anoncreds-v2-rs`, crate `credx` version `0.2.1`, commit `691297a7f9ffcc1f51a5d30741086402d64544c9`.** Every encoding and every RECOMMENDED JSON shape below comes from serializing that build's own structures, not from prose. See [§2.4](#24-what-this-specification-pins-instead). The v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) uses the shapes of the AnonCreds v1 specification.
 
 ---
 
@@ -20,9 +20,11 @@
 
 This document specifies an AnonCreds objects method for a Hyperledger Fabric verifiable data registry. It defines how a Fabric channel running the `VdrContract` chaincode identifies, publishes and resolves four AnonCreds object types: Schema, Credential Definition, Revocation Registry Definition and Revocation Registry Entry.
 
-Object identifiers are DID URLs rooted at the publishing issuer's DID. Every publication needs a DID-JWT that is bound to the deployment, to the exact transaction it authorizes, and to a single use. Revocation uses the tails-free VB20 pairing-based accumulator of the AnonCreds v2 reference implementation. The registry publishes a single opaque accumulator value, with no revocation bit-string, no status list and no tails file.
+Object identifiers are DID URLs rooted at the publishing issuer's DID. Every publication needs a DID-JWT that is bound to the deployment, to the exact transaction it authorizes, and to a single use. For v2 objects, revocation uses the tails-free VB20 pairing-based accumulator of the AnonCreds v2 reference implementation. A v2 registry publishes a single opaque accumulator value, with no revocation bit-string, no status list and no tails file.
 
 AnonCreds v1 methods did not need the scope boundary that this method draws. Under v1, a holder can prove non-revocation from published registry state alone. Under the v2 accumulator scheme specified here, the holder must also obtain a fresh membership witness from the issuer, and that interaction is not a registry operation. This specification therefore covers how a holder discovers the issuer's refresh service, and leaves the refresh protocol itself out of scope ([§9](#9-non-revocation-and-the-witness-refresh-boundary)).
+
+Since version 0.4.0 the method also has an AnonCreds v1 profile ([§8.7](#87-the-anoncreds-v1-profile)). The agent frameworks in use today issue and verify v1 credentials only, so the registry accepts the v1 objects too: CL credential definitions, `CL_ACCUM` revocation registry definitions and revocation status lists, under their own identifier path. The v2 objects and their checks do not change, and the conditional revocation update works the same way for both profiles.
 
 ---
 
@@ -64,7 +66,7 @@ If the AnonCreds Specification Working Group publishes a normative v2 object dat
 
 ### 2.5 What is normative in this document
 
-The normative parts are the identifier grammar ([§7](#7-object-identifiers)), the authorization requirements ([§6](#6-issuer-identity-authorization-and-replay-protection)), the wire encodings of `accumValue` and `revocationVerifyingKey` ([§8.1](#81-object-data-model-wire-encodings-and-the-credx-pin)), the `IssuerPublic` reassembly requirements in [§8.1.5](#815-assembling-a-credx-issuerpublic-from-resolved-objects), and the numbered creation and resolution steps in [§8.3](#83-schema) to [§8.6](#86-revocation-registry-entry).
+The normative parts are the identifier grammar ([§7](#7-object-identifiers)), the authorization requirements ([§6](#6-issuer-identity-authorization-and-replay-protection)), the wire encodings of `accumValue` and `revocationVerifyingKey` ([§8.1](#81-object-data-model-wire-encodings-and-the-credx-pin)), the `IssuerPublic` reassembly requirements in [§8.1.5](#815-assembling-a-credx-issuerpublic-from-resolved-objects), the numbered creation and resolution steps in [§8.3](#83-schema) to [§8.6](#86-revocation-registry-entry), and the rules of the v1 profile in [§8.7](#87-the-anoncreds-v1-profile).
 
 The `publicMetadata` shapes in [§8.1.6](#816-recommended-publicmetadata-shapes) are RECOMMENDED, not enforced. The chaincode validates only that `publicMetadata` is a JSON object. [§11.3](#113-crypto-material-in-unvalidated-metadata-code-gap) records this gap as an open item.
 
@@ -123,6 +125,8 @@ The goal is to publish and resolve AnonCreds v2 objects on a permissioned Hyperl
 - a verifier can resolve the objects it needs by identifier, without out-of-band coordination, except for the gap recorded in [§11.3](#113-crypto-material-in-unvalidated-metadata-code-gap);
 - revocation state is a single accumulator value, with no tails file and no status bit per credential.
 
+The v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) extends the first three goals to AnonCreds v1 objects. The fourth does not apply to it, because v1 revocation state is a status list with one entry per credential.
+
 ### 4.2 Trust model
 
 **Open DID registration.** `createDid` takes no DID-JWT. Any channel member MAY register any syntactically valid DID identifier that is not taken yet. Ownership is self-assigned, first come, first served: the registry sets the DID document's `ownerId` to the DID itself. Every later change is authorized against that self-registered ownership.
@@ -147,7 +151,7 @@ The specification also says that a method may normalise deltas or full state "to
 
 ### 4.4 Deviations stated up front
 
-This method departs from the object shapes in the methods chapter of the AnonCreds specification in six ways: no tails files, no revocation bit-string, a revocation scheme token other than `CL_ACCUM`, a different meaning for `maxCredNum`, a signature-scheme indicator on the credential definition, and G2 accumulator key material in place of `accumKey.z`. [§8.2](#82-deviations-from-anoncreds-v1-object-shapes) states each one in full, and the section of the affected object states it again.
+This method departs from the object shapes in the methods chapter of the AnonCreds specification in six ways: no tails files, no revocation bit-string, a revocation scheme token other than `CL_ACCUM`, a different meaning for `maxCredNum`, a signature-scheme indicator on the credential definition, and G2 accumulator key material in place of `accumKey.z`. [§8.2](#82-deviations-from-anoncreds-v1-object-shapes) states each one in full, and the section of the affected object states it again. These deviations concern the v2 objects. The v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) publishes the v1 shapes as the AnonCreds specification defines them.
 
 ### 4.5 Out of scope
 
@@ -158,7 +162,7 @@ This method departs from the object shapes in the methods chapter of the AnonCre
 
 ### 4.6 Universal AnonCreds resolver support
 
-A universal AnonCreds resolver dispatches on the identifier. Every identifier under this method is a DID URL whose DID part carries the method name, so the resolver dispatches on the DID method name together with the `/anoncreds/v2/` path marker. A resolver that recognises the deployment's DID method and can reach a peer of the channel can resolve every object type through the EVALUATE transactions named in [§8](#8-anoncreds-objects). It needs no other resolution metadata.
+A universal AnonCreds resolver dispatches on the identifier. Every identifier under this method is a DID URL whose DID part carries the method name, so the resolver dispatches on the DID method name together with the `/anoncreds/v2/` or `/anoncreds/v1/` path marker. A resolver that recognises the deployment's DID method and can reach a peer of the channel can resolve every object type through the EVALUATE transactions named in [§8](#8-anoncreds-objects). It needs no other resolution metadata.
 
 ---
 
@@ -166,7 +170,7 @@ A universal AnonCreds resolver dispatches on the identifier. Every identifier un
 
 ### 5.1 Channel, chaincode, world state
 
-The registry stores objects in the world state of a Fabric channel, and the `VdrContract` chaincode is the only way to write or read them. Each object type has its own composite-key namespace: `DID`, `SCHEMA`, `CREDDEF`, `REVREGDEF`, `REVREGENTRY`, and `JWTNONCE` for consumed token identifiers. Within a namespace the key is the object identifier.
+The registry stores objects in the world state of a Fabric channel, and the `VdrContract` chaincode is the only way to write or read them. Each object type has its own composite-key namespace: `DID`, `SCHEMA`, `CREDDEF`, `REVREGDEF`, `REVREGENTRY`, `CREDDEFV1` and `REVREGDEFV1`, and `JWTNONCE` for consumed token identifiers. The one exception is the v1 status list, which shares `REVREGENTRY` with the v2 entry ([§8.7.4](#874-revocation-status-list)). Within a namespace the key is the object identifier.
 
 The peers of the reference deployment use LevelDB as their state database, not CouchDB, and this method is written for LevelDB. This has two consequences. First, there are no rich queries. Every read this method performs is either a point lookup on a key or an ordered range scan over one composite-key namespace. For this reason the `list*` transactions scan a whole namespace, and no transaction selects records by their content. Second, Fabric's phantom-read protection covers the range reads that the method does perform. A range query enters the transaction's read set as a range plus a digest over the results it returned, and commit-time validation checks it again, so a key inserted into that range between simulation and commit invalidates the transaction. A CouchDB rich query would have no such protection, because validation does not evaluate its result set again. Later revisions should therefore keep reads to point lookups and range scans.
 
@@ -182,7 +186,7 @@ The writes of a SUBMIT transaction take effect only if the transaction passes en
 
 ### 5.4 History index
 
-Fabric keeps a revision history for each key. This method exposes it for one object type only. `getRevRegEntryHistory` returns every accumulator value ever written for a revocation registry definition, oldest first. A verifier uses it to obtain the accumulator value that was current at a past point in time, after later entry updates have overwritten it.
+Fabric keeps a revision history for each key. This method exposes it for one object type only. `getRevRegEntryHistory` returns every accumulator value ever written for a revocation registry definition, oldest first. A verifier uses it to obtain the accumulator value that was current at a past point in time, after later entry updates have overwritten it. For a v1 registry it returns every status list instead ([§8.7.6](#876-resolution)).
 
 ### 5.5 Chaincode events
 
@@ -198,6 +202,8 @@ Every SUBMIT transaction emits exactly one event, which subscribers receive with
 | `RevRegEntryUpdated` | `updateRevRegEntry` and `updateRevRegEntryIfGuardsUnchanged` | `{revRegDefId, accumValue, version}` |
 
 `RevRegEntryUpdated` is the event holders MUST watch, because every accumulator change makes a holder's membership witness stale ([§9](#9-non-revocation-and-the-witness-refresh-boundary)). Its payload carries the new accumulator value, so no follow-up query is needed. It carries no timestamp, for the reasons in [§5.6](#56-time).
+
+The v1 profile emits the same events. `createCredDefV1` and `createRevRegDefV1` emit `CredDefCreated` and `RevRegDefCreated` with the payloads above. For a v1 status list, `RevRegEntryCreated` and `RevRegEntryUpdated` carry `{revRegDefId, currentAccumulator, version}`: the v1 field name replaces `accumValue`, and the identifier tells a subscriber which profile it reads.
 
 The two update transactions emit the same event with the same payload on purpose. A subscriber that refreshes witnesses needs to know that the accumulator moved, not which path moved it, and a second event name would leave every such subscriber blind to the registries that use the conditional path. The publisher of a conditional update learns from the transaction response that its guards held, and the registry does not broadcast that fact ([§8.6](#86-revocation-registry-entry)).
 
@@ -328,6 +334,8 @@ Every AnonCreds object identifier is a DID URL rooted at the publishing issuer's
 
 This follows the convention of every DID-bound registered method. `did:indy` writes `<did>/anoncreds/<version>/<TYPE>/<id>`, and the Hiero method writes `<publisher-did>/anoncreds/<version>/<TYPE>/<topic>`.
 
+The v1 profile uses the same grammar with `v1` in place of `v2` ([§8.7.1](#871-identifiers-and-routing)).
+
 ### 7.2 URI conformance
 
 Identifiers under this method are DID URLs, and therefore URIs that conform to [RFC3986]. This meets the only identifier requirement of the AnonCreds specification.
@@ -336,15 +344,15 @@ They are not URNs. A URN has the form `urn:<nid>:<nss>` per [RFC8141] and needs 
 
 ### 7.3 The version segment
 
-The `v2` segment versions the AnonCreds object shapes, not this method specification. The two registered methods that encode object-family versions use `v0` (`did:indy`, for the legacy Indy-era shapes) and `v1` (Hiero). No registered method uses `v2` yet, and this specification is the first.
+The `v2` segment versions the AnonCreds object shapes, not this method specification. The two registered methods that encode object-family versions use `v0` (`did:indy`, for the legacy Indy-era shapes) and `v1` (Hiero). No registered method uses `v2` yet, and this specification is the first. The v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) uses `v1` in the same sense, for the v1 object shapes, as Hiero does.
 
 The front matter gives the version of this document, and [§13](#13-changelog) is its changelog. The two version numbers are independent and MUST NOT be conflated.
 
 ### 7.4 Type tokens
 
-The `<TYPE>` segment MUST be one of `SCHEMA`, `PUBLIC_CRED_DEF`, or `REV_REG_DEF`.
+The `<TYPE>` segment MUST be one of `SCHEMA`, `PUBLIC_CRED_DEF`, or `REV_REG_DEF`. Under `v1` it MUST be `PUBLIC_CRED_DEF` or `REV_REG_DEF` ([§8.7.1](#871-identifiers-and-routing)).
 
-This method uses `PUBLIC_CRED_DEF` instead of the `CLAIM_DEF` token of `did:indy` for two reasons. `CLAIM_DEF` is Indy ledger vocabulary for a CL-signature credential definition, an AnonCreds v1 construct that this method cannot publish, because the allowlist of credential definition types admits only BBS and PS ([§8.2](#82-deviations-from-anoncreds-v1-object-shapes)). And `PUBLIC_CRED_DEF` says what is published: only the public half of the credential definition ever reaches the registry.
+This method uses `PUBLIC_CRED_DEF` instead of the `CLAIM_DEF` token of `did:indy` for two reasons. `CLAIM_DEF` is Indy ledger vocabulary for a CL-signature credential definition, an AnonCreds v1 construct that the v2 path cannot publish, because its allowlist of credential definition types admits only BBS and PS ([§8.2](#82-deviations-from-anoncreds-v1-object-shapes)). And `PUBLIC_CRED_DEF` says what is published: only the public half of the credential definition ever reaches the registry. The v1 profile publishes CL definitions and keeps `PUBLIC_CRED_DEF` for them too, so one token names one kind of object under both version segments.
 
 ### 7.5 The object segment
 
@@ -391,6 +399,7 @@ The registry validates the identifier grammar on creation and never generates an
 | Legacy Indy | bare colon-delimited strings (the grandfathered non-URI exception) | no |
 | HTTP | plain HTTP URLs | no |
 | This method | `<issuer-did>/anoncreds/v2/<TYPE>/<UUIDv7>` | yes |
+| This method, v1 profile | `<issuer-did>/anoncreds/v1/<TYPE>/<UUIDv7>` | yes |
 
 ---
 
@@ -507,6 +516,8 @@ A future revision could promote these fields to first-class, validated record fi
 
 ### 8.2 Deviations from AnonCreds v1 object shapes
 
+This section concerns the v2 objects. The v1 profile ([§8.7](#87-the-anoncreds-v1-profile)) has none of these deviations, because it publishes the v1 shapes.
+
 The methods chapter of AnonCreds v2 is unrevised v1 text ([§2.3](#23-the-first-anoncreds-v2-objects-method)), so a reviewer who reads this method against the published specification will find six slots that do not map. This section states each one, and the section of the affected object states it again.
 
 | v1 slot | Status here | Why |
@@ -528,7 +539,7 @@ The v1 guidance about normalising deltas or full state "to the RevReg format exp
 
 This method invented that token. No authority allocates identifiers for v2 revocation schemes. There is no registry of `revocDefType` values, and the reference implementation defines no wire-level scheme constant: serde tags its statements by Rust type name, and its only scheme strings are domain-separation labels in the Merlin transcript. This method therefore namespaces its own tokens as `<family>/<scheme-token>/<version>`, where the scheme token is the module name in the reference implementation (`credx::knox::accumulator::vb20`), the only stable name it offers.
 
-If the Working Group defines a canonical identifier, it can join the allowlist next to this one, and this one can be retired. The registry checks the value against an allowlist, never a blocklist, so it rejects retired and foreign scheme names, `CL_ACCUM` included. See [§11.1](#111-no-allocation-authority-for-v2-scheme-tokens).
+If the Working Group defines a canonical identifier, it can join the allowlist next to this one, and this one can be retired. The registry checks the value against an allowlist, never a blocklist, so the v2 path rejects retired and foreign scheme names, `CL_ACCUM` included. A `CL_ACCUM` definition goes through the v1 profile instead, under its own path and transaction ([§8.7.3](#873-revocation-registry-definition-cl_accum)). See [§11.1](#111-no-allocation-authority-for-v2-scheme-tokens).
 
 **`maxCredNum` means something different.** In v1 this field is the length of the tails array, and therefore a hard cryptographic bound on the capacity of the registry. **Under VB20 it has no cryptographic meaning.** The `RevocationRegistry` of the reference implementation keeps its elements in an unbounded `IndexSet`, and nothing in the scheme limits how many elements the accumulator holds.
 
@@ -988,6 +999,131 @@ The accumulator value is a real compressed BLS12-381 G1 point that the pinned `c
 
 > In this illustration the two revisions carry the same accumulator value, because the example generated only one genesis accumulator. A real revocation would change it. The transaction identifiers are made up.
 
+### 8.7 The AnonCreds v1 profile
+
+The agent frameworks that issue and verify AnonCreds credentials today speak v1 only: CL signatures, `CL_ACCUM` revocation registries and revocation status lists. None of them can use a VB20 accumulator yet. So that such agents can use this registry now, and not only once they support v2, the registry also accepts the three v1 object types that carry issuer keys and revocation state. This section is that v1 profile.
+
+The profile adds to the method and changes nothing that exists. The v2 transactions, their validation and their records stay as [§8.3](#83-schema) to [§8.6](#86-revocation-registry-entry) define them. The rules of [§6](#6-issuer-identity-authorization-and-replay-protection) apply to every v1 write without change: a DID-JWT bound to the deployment, the transaction and one use, and a signer who owns the object. As under v2, definitions are immutable, and the only mutable record is the revocation state of a registry, which carries a `version`.
+
+Unlike the v2 objects, the v1 objects need no pinned implementation. Their shapes are those of the AnonCreds v1 specification, and the registry stores them as the issuer submitted them, plus the fields it sets itself.
+
+#### 8.7.1 Identifiers and routing
+
+v1 objects use the grammar of [§7.1](#71-grammar) with `v1` as the version segment:
+
+```
+<issuer-did> "/anoncreds/v1/" <TYPE> "/" <UUIDv7>
+```
+
+| Object type | Identifier format |
+|---|---|
+| Credential definition (CL) | `<issuer-did>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>` |
+| Revocation registry definition (`CL_ACCUM`) | `<issuer-did>/anoncreds/v1/REV_REG_DEF/<UUIDv7>` |
+| Revocation status list | none, addressed through its definition, as in [§7.6](#76-revocation-registry-entry-addressing) |
+
+The issuer is part of the identifier exactly as under v2 ([§7.7](#77-issuer-control-by-construction)), and the publisher mints the identifier ([§7.8](#78-identifiers-are-client-minted)).
+
+The profile has no schema type of its own. A v1 schema holds `issuerId`, `name`, `version` and `attrNames`, which is exactly the record of [§8.3](#83-schema). A v1 credential definition therefore references a schema published with `createSchema`, under its `/anoncreds/v2/SCHEMA/` identifier.
+
+Transactions that create a definition are separate for each profile: `createCredDefV1` and `createRevRegDefV1` next to `createCredDef` and `createRevRegDef`. The transactions that read a definition or touch revocation state are shared, and the registry routes each call by its identifier argument: if the segment after the first `/` begins with `anoncreds/v1/`, the call takes the v1 path, otherwise it takes the v2 path unchanged. The routed transactions are `getCredDef`, `getRevRegDef`, and the five revocation transactions `createRevRegEntry`, `updateRevRegEntry`, `updateRevRegEntryIfGuardsUnchanged`, `getRevRegEntry` and `getRevRegEntryHistory`. A shared transaction keeps its name on both paths, so its `txd` is computed over that name ([§6.5](#65-transaction-binding)).
+
+Each path accepts only its own identifiers. A v2 creation transaction rejects a v1 identifier as `INVALID_ARGUMENT`, and the v1 creation transactions reject a v2 identifier the same way.
+
+#### 8.7.2 Credential definition (CL)
+
+1. The publisher MUST mint an identifier of the form `<issuer-did>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>`.
+2. The publisher MUST construct and sign a DID-JWT per [§6.3](#63-did-jwt-profile), with `txd` computed over `createCredDefV1` and the two non-JWT arguments in submission order, and MUST submit `createCredDefV1(id, credDefJson, jwt)`.
+3. The registry MUST verify the token, its deployment and transaction binding, and MUST consume its `jti`, as on every other write path.
+4. The registry MUST validate the identifier grammar above and read the issuer DID out of it.
+5. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `credDefJson` is exactly one JSON object with exactly the fields `issuerId`, `schemaId`, `type`, `tag` and `value`, where:
+   1. `issuerId` is a well-formed DID, and `schemaId` and `tag` are non-blank strings of at most 2048 characters;
+   2. `type` is the string `CL`;
+   3. `value` holds exactly `primary`, or exactly `primary` and `revocation`;
+   4. `primary` holds exactly `n`, `s`, `r`, `rctxt` and `z`. Every value except `r` is a decimal string of 1 to 2048 digits. `r` is a non-empty object whose keys are non-blank strings of at most 2048 characters and whose values are decimal strings of the same form;
+   5. `revocation`, if present, holds exactly `g`, `g_dash`, `h`, `h0`, `h1`, `h2`, `h_cap`, `htilde`, `pk`, `u` and `y`, each a string of space-separated hexadecimal groups of at most 1024 characters, which is how the v1 libraries print group elements;
+   6. no object in the payload has the same member name twice, and nothing follows the object.
+6. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `issuerId` equals the DID read out of the identifier.
+7. The registry MUST reject the transaction as `UNAUTHORIZED` unless the signer DID equals that issuer DID.
+8. The registry MUST reject the transaction as `ALREADY_EXISTS` if a v1 credential definition with this identifier exists.
+9. The registry MUST reject the transaction as `NOT_FOUND` unless a schema with the identifier `schemaId` exists.
+10. The registry MUST reject the transaction unless the issuer DID exists and is `ACTIVE`.
+11. The registry MUST persist `{id, issuerId, schemaId, type, tag, value, ownerId, createdAt}`, with `ownerId` set to the signer DID and `createdAt` to the transaction timestamp, and MUST emit `CredDefCreated` with `{id, issuerId, schemaId}`.
+
+A resolver obtains the record with `getCredDef(id)`, routed as in [§8.7.1](#871-identifiers-and-routing).
+
+#### 8.7.3 Revocation registry definition (`CL_ACCUM`)
+
+1. The publisher MUST mint an identifier of the form `<issuer-did>/anoncreds/v1/REV_REG_DEF/<UUIDv7>`, sign a DID-JWT with `txd` computed over `createRevRegDefV1` and the two non-JWT arguments, and submit `createRevRegDefV1(id, revRegDefJson, jwt)`.
+2. The registry MUST verify and consume the token, validate the identifier grammar and read the issuer DID out of it, as for a credential definition.
+3. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `revRegDefJson` is exactly one JSON object with exactly the fields `issuerId`, `revocDefType`, `credDefId`, `tag` and `value`, where:
+   1. `issuerId` is a well-formed DID, and `credDefId` and `tag` are non-blank strings of at most 2048 characters;
+   2. `revocDefType` is the string `CL_ACCUM`;
+   3. `value` holds exactly `publicKeys`, `maxCredNum`, `tailsLocation` and `tailsHash`;
+   4. `publicKeys` holds exactly `accumKey`, and `accumKey` holds exactly `z`, a group element in the form of step 5.5 of [§8.7.2](#872-credential-definition-cl);
+   5. `maxCredNum` is an integral JSON number from 1 to 32768;
+   6. `tailsLocation` is a non-blank string of at most 2048 characters, and `tailsHash` is a base58 string of 1 to 64 characters;
+   7. no object in the payload has the same member name twice, and nothing follows the object.
+4. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `issuerId` equals the DID read out of the identifier, and as `UNAUTHORIZED` unless the signer DID equals that issuer DID.
+5. The registry MUST reject the transaction as `ALREADY_EXISTS` if a v1 revocation registry definition with this identifier exists.
+6. The registry MUST reject the transaction as `NOT_FOUND` unless a v1 credential definition with the identifier `credDefId` exists. A v2 credential definition does not satisfy this.
+7. The registry MUST reject the transaction as `INVALID_ARGUMENT` if that credential definition belongs to another issuer, or if it has no `revocation` key. A registry for a definition that cannot revoke could never be used.
+8. The registry MUST reject the transaction unless the issuer DID exists and is `ACTIVE`.
+9. The registry MUST persist `{id, issuerId, revocDefType, credDefId, tag, value, ownerId, createdAt}` and MUST emit `RevRegDefCreated` with `{id, issuerId, credDefId}`.
+
+The bound on `maxCredNum` exists because every write of the status list carries one entry per credential ([§8.7.4](#874-revocation-status-list)). It caps the size of a single write and of every revision the history keeps.
+
+The registry does not host, fetch or check the tails file. It stores `tailsLocation` and `tailsHash` as the issuer submitted them, and the holder obtains the file from that location.
+
+A resolver obtains the record with `getRevRegDef(id)`.
+
+#### 8.7.4 Revocation status list
+
+The status list is the revocation state of a v1 registry: one entry per credential index, 0 for not revoked and 1 for revoked, together with the accumulator that matches the list. It plays the role the entry plays under v2. Exactly one list exists per definition, it is addressed and stored under the definition's identifier, and it is stored in the same `REVREGENTRY` namespace as the v2 entries. That shared namespace is what lets one guard mechanism serve both profiles ([§8.7.5](#875-conditional-update-across-profiles)).
+
+The publisher writes the list with the revocation transactions of [§8.6](#86-revocation-registry-entry), named the same and routed by the v1 identifier. The second argument carries the status list instead of an accumulator value: `createRevRegEntry(revRegDefId, statusListJson, jwt)`, `updateRevRegEntry(revRegDefId, statusListJson, jwt)` and `updateRevRegEntryIfGuardsUnchanged(revRegDefId, statusListJson, guardsJson, jwt)`.
+
+1. The registry MUST verify and consume the token, as on every other write path, and MUST reject a blank `revRegDefId`.
+2. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `statusListJson` is exactly one JSON object with exactly the fields `issuerId`, `revRegDefId`, `revocationList` and `currentAccumulator`, where:
+   1. `issuerId` is a well-formed DID, and `revRegDefId` is a non-blank string that equals the `revRegDefId` argument;
+   2. `revocationList` is a non-empty JSON array of at most 32768 elements, each the integer `0` or `1`. A boolean, a string, a fraction and every other number are rejected;
+   3. `currentAccumulator` is a group element in the form of step 5.5 of [§8.7.2](#872-credential-definition-cl);
+   4. no object in the payload has the same member name twice, and nothing follows the object.
+
+   The payload MUST NOT contain `timestamp`. The registry sets that field itself, in step 6.
+3. The registry MUST reject the transaction as `NOT_FOUND` unless the parent v1 definition exists, and as `UNAUTHORIZED` unless the signer DID equals its `ownerId`. On an update, the registry MUST first reject the transaction as `NOT_FOUND` unless a list exists for the definition.
+4. The registry MUST reject the transaction as `INVALID_ARGUMENT` unless `issuerId` equals the issuer of the parent definition, and unless the length of `revocationList` equals the `maxCredNum` of that definition.
+5. On creation, the registry MUST reject the transaction as `ALREADY_EXISTS` if a list already exists for the definition.
+6. The registry MUST persist `{revRegDefId, issuerId, revocationList, currentAccumulator, timestamp, version, createdAt, updatedAt}`. `timestamp` is the transaction timestamp in whole seconds since the Unix epoch, the unit the v1 status list uses. `version` is 0 on creation and advances exactly as for a v2 entry: by one on every committed update, with the same `FAILED_PRECONDITION` rules for the largest and for a negative stored version ([§8.6](#86-revocation-registry-entry)).
+7. The registry MUST emit `RevRegEntryCreated` or `RevRegEntryUpdated` with `{revRegDefId, currentAccumulator, version}`.
+
+The registry sets `timestamp` from the transaction, never from the payload, so that every list carries the time at which it was written to the ledger. A v1 verifier asks for "the status list at time *t*", and that question has an answer only if the registry sets the time. The value is still the client-declared transaction time of [§5.6](#56-time), with the caveats of [§10.5](#105-timestamps-are-client-supplied-and-unattested).
+
+Every write carries the whole list, not a delta. Some v1 methods publish deltas and let the resolver rebuild the list. Here the list a resolver reads is the list the issuer wrote, and the cost of that is bounded by `maxCredNum`.
+
+The checks are formal, as everywhere in this method. The registry does not check that `currentAccumulator` matches `revocationList`, or that an entry changes only from 0 to 1. v1 allows an issuer to set an entry back to 0, and the registry does not constrain the transitions between two lists. As under v2, the issuer is trusted about the state of its own registry ([§10.9](#109-what-the-conditional-update-guarantees-and-what-it-does-not)).
+
+#### 8.7.5 Conditional update across profiles
+
+The conditional update of [§8.6](#86-revocation-registry-entry) works on a v1 target without change. The rules of `guardsJson`, the order of the checks, the error codes and the response `{entry, guards}` are the same. Only `entry` differs, which is now the status list record after the change.
+
+A guard can name a registry of either profile, whatever the profile of the target. This follows from two facts, and needs no rule of its own. A guard compares only a `version`, never an accumulator or a list. And a v1 status list carries its `version` in the same namespace, under the same kind of key, as a v2 entry. So the registry reads every guard the same way, a v1 list can be guarded by a v2 registry, and a v2 entry can be guarded by a v1 list. The guarded key joins the read set of the transaction either way, and the guarantee of [§10.9](#109-what-the-conditional-update-guarantees-and-what-it-does-not) holds for mixed sets of registries as it does for v2 ones.
+
+The reference implementation measures this on a live network with the scenarios of the B1 pair. Two v1 registries without guards both commit. Two v1 registries guarding each other, and one v1 and one v2 registry guarding each other, each end with exactly one commit and one transaction invalidated at commit.
+
+#### 8.7.6 Resolution
+
+1. A resolver MUST address the status list by the identifier of its parent v1 definition, and MUST invoke `getRevRegEntry(revRegDefId)` to obtain the current list. The registry MUST return `NOT_FOUND` if no list was ever created.
+2. A resolver MUST invoke `getRevRegEntryHistory(revRegDefId)` to obtain past lists. The registry MUST return a JSON array of every revision, oldest first, each with the fields `txId`, `timestamp`, `deleted`, `revocationList`, `currentAccumulator` and `version`. A deleted revision would carry JSON `null` for the three record fields.
+3. A resolver MUST order revisions by `version`. To answer the v1 question "which list was current at time *t*", it MAY then select the last revision whose timestamp is not later than *t*, keeping in mind that the timestamp is declared by the client ([§5.6](#56-time)).
+4. A resolver MUST check the group elements it uses, and the CL keys of the credential definition, with a v1 library. The registry checked only their form.
+
+#### 8.7.7 What the profile does not cover
+
+- **Cryptography.** As for v2, the chain checks form and references only. A malformed group element that matches the textual form is stored, and a v1 library rejects it on use.
+- **Tails files.** The registry neither hosts nor checks them ([§8.7.3](#873-revocation-registry-definition-cl_accum)).
+- **Listing.** `listCredDefs` and `listRevRegDefs` scan the v2 namespaces only. No transaction lists v1 definitions.
+- **v1 schema identifiers.** A v1 credential definition references a schema under its v2 path ([§8.7.1](#871-identifiers-and-routing)).
+
 ---
 
 ## 9. Non-revocation and the witness-refresh boundary
@@ -1224,6 +1360,8 @@ The conditional update of [§8.6](#86-revocation-registry-entry) gives a narrow 
 
 That property holds only if every competing party uses this path. It is a property of a set of updates, not of a single update. If one competitor writes through `updateRevRegEntry`, its write depends on nothing. It can commit before or after a conditional update that guards its registry, and then both updates stay in effect. A publisher whose correctness depends on the at-most-one property MUST use the conditional path, and MUST NOT assume that any other party uses it unless its own protocol forces that party to.
 
+The property does not depend on the profile. A guard reads a `version`, and v1 status lists and v2 entries both carry one under the same kind of key, so a set of mutually conditional updates may mix v1 and v2 registries ([§8.7.5](#875-conditional-update-across-profiles)).
+
 **The cost is liveness.** A guard rejects on any committed write to a guarded registry, including a write that has nothing to do with the credential the publisher cared about, because the registry performs no accumulator cryptography and cannot tell the two apart ([§8.1.4](#814-validation-scope)). In a busy registry, rejection is therefore common. The two ways a guard can reject do not cost the same, and deployers SHOULD know which one they get. A guard that already fails at endorsement is refused with `FAILED_PRECONDITION` and never reaches the ordering service, so nothing enters a block. If a guard held at endorsement but its registry was written before this transaction committed, MVCC invalidates the transaction at commit. The transaction then takes a place in a block and is recorded as invalid, and it writes nothing.
 
 **A retry is a new operation, not a repetition.** Both ways of rejection leave the publisher with the same task, and it is more than resubmitting. The token is consumed, so the publisher MUST mint a new one ([§6.6](#66-one-time-use)). More importantly, the new expected version names a different state of the guarded registry, which is exactly why the first attempt failed. The publisher MUST therefore perform the off-chain check, on which the whole operation depends, again against that new state before it submits the retry. A publisher that keeps the original verdict and only updates the version numbers defeats the purpose of the mechanism: the registry would then guarantee that a state nobody checked has not changed.
@@ -1302,6 +1440,10 @@ Deployments MAY use any DID method whose documents can be registered here in the
 - **Accumulator monotonicity.** `updateRevRegEntry` writes the submitted accumulator value unconditionally, so a registry owner can publish again a value that the entry held before, which makes stale witnesses and proofs valid again. The conditional update does not close this. Its precondition is on `version`, which a rewind advances like any other write, and the owner of an entry can always satisfy a guard on its own entry. Closing it would require the registry to decide whether one accumulator value succeeds another, an order on group elements that no field of the record expresses and that the chaincode cannot compute ([§8.1.4](#814-validation-scope)). [§8.6](#86-revocation-registry-entry) describes the consequences as they stand.
 - **One reading for every JSON argument, not only for `guardsJson`.** [§8.6](#86-revocation-registry-entry) requires the guard list of the conditional update to have exactly one reading: exactly one JSON value in the argument, and no repeated member name in any object. The other JSON arguments of the method, `didDocumentJson`, `attrNamesJson`, `publicMetadataJson` and `publicKeysJson`, have no such requirement. The reference implementation reads all four the way most parsers do by default: a repeated member name silently resolves to the last occurrence, and anything after the first complete JSON value goes unread. Each of these arguments is inside the `txd` digest wherever it travels on a JWT-gated transaction ([§6.5](#65-transaction-binding)), which covers every transaction that carries `attrNamesJson`, `publicMetadataJson` or `publicKeysJson`, and `updateDid` for `didDocumentJson`. The block store records each of them verbatim, whichever transaction carried it. The same byte string can therefore mean one thing to the registry and another to a party that reads it back with a different parser, and where it was signed, the signature covers a string with two meanings. Only the digest concern has an exception: `createDid` takes no token at all ([§6.3](#63-did-jwt-profile)), so `didDocumentJson` arrives there with no digest to undermine. The audit concern applies to that path unchanged, and the next concern applies to it even more, because nothing is signed. **`didDocumentJson` is the serious case**, and not only for the audit record. A DID document with two `verificationMethod` members has whichever member the parser keeps, and the verification method selects the key against which the registry verifies every later token of that issuer. Closing the gap means extending the `guardsJson` rule to those four arguments. It is deferred because it changes the behaviour of existing transactions: the registry would start to reject payloads that it accepts today, which is a specification change with its own compatibility discussion, not a clarification. In practice no well-formed client sends such a payload. The exposure is to a malformed or deliberately ambiguous one.
 
+### 11.9 The v1 profile
+
+[§8.7.7](#877-what-the-profile-does-not-cover) lists what the profile leaves out: cryptographic checks, tails files, listing, and a schema path of its own. One more item is open. The tests of the reference implementation submit v1 objects of the right shape whose group elements and keys are not genuine ones, because the chain checks only the form. No v1 agent framework has published to or resolved from this registry yet, so interoperability with one is still to be shown.
+
 ---
 
 ## 12. References
@@ -1331,6 +1473,15 @@ Deployments MAY use any DID method whose documents can be registered here in the
 ---
 
 ## 13. Changelog
+
+### 0.4.0 (2026-12-06)
+
+Added the AnonCreds v1 profile. Nothing that existed changed.
+
+- Specified the v1 profile ([§8.7](#87-the-anoncreds-v1-profile)): CL credential definitions, `CL_ACCUM` revocation registry definitions and revocation status lists, under `<issuer-did>/anoncreds/v1/<TYPE>/<UUIDv7>`. Agent frameworks in use today speak v1 only.
+- Two new transactions, `createCredDefV1` and `createRevRegDefV1`. The read and revocation transactions route by the version segment of the identifier.
+- The conditional update works on v1 status lists, and a guard may name a registry of either profile ([§8.7.5](#875-conditional-update-across-profiles)).
+- Recorded the open items of the profile ([§11.9](#119-the-v1-profile)).
 
 ### 0.3.2 (2026-11-01)
 
@@ -1400,6 +1551,8 @@ An AnonCreds objects method for a Hyperledger Fabric channel running the
 publishing issuer's DID and authorized by transaction-bound, single-use
 DID-JWTs. Revocation uses the tails-free VB20 pairing-based accumulator of
 AnonCreds v2: a single accumulator value, no status list, no tails files.
+A v1 profile publishes CL credential definitions, CL_ACCUM registries and
+revocation status lists for agents that speak AnonCreds v1.
 
 - Status: In Development
 - Verifiable Data Registry: Hyperledger Fabric channel (`VdrContract` chaincode)

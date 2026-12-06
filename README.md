@@ -77,7 +77,7 @@ just reproduce           # the same with the full matrix, about an hour per topo
 | The services, registries, contract routing and JWT checks behave as specified | `just test` | the JUnit 5 unit tests, under a minute |
 | In the Lean model, two parties that guard each other's registries do not both commit, and a guarded check still holds when the revocation commits | `just formal` | `lake build --wfail` over `fabric-vdr-formal`; `Axioms.lean` fails the build on a `sorry` or an extra axiom |
 | Leaving out one part of the design or one hypothesis breaks a proof | `just formal` | `mutations/check.sh`: each of the eight mutations breaks the build |
-| On a live network, the unguarded check-then-revoke race lets both revocations commit (B1u) and the guarded update lets exactly one commit (B1) | `just e2e` | 43 Cucumber scenarios, A0 to B1 among them ([below](#concurrency-scenarios--part-of-the-default-run)) |
+| On a live network, the unguarded check-then-revoke race lets both revocations commit (B1u) and the guarded update lets exactly one commit (B1) | `just e2e` | 46 Cucumber scenarios, A0 to B1 among them ([below](#concurrency-scenarios--part-of-the-default-run)) |
 | Cost of the guards, throughput under load, and rejections under contention (W1 to W3) | `just benchmark` | `results/<topology>/<run>/summary.csv` ([`results/`](results/README.md), [`bench/`](bench/README.md)) |
 | Under a crashed peer, organisation, Raft leader or Raft majority, at most one revocation of each mutually guarded pair commits, and Org1 alone cannot change the ledger | `just robustness` | `pairs.csv`, `faults.csv` and `solo.csv` of the `3org-raft` runs in [`results/`](results/README.md); `bench/analyze-faults.py` summarises them |
 
@@ -204,7 +204,7 @@ phase also runs the integration tests below, which need a live Fabric network.
 
 ## End-to-end tests against a live network
 
-The E2E suite (43 Cucumber scenarios, six of them
+The E2E suite (46 Cucumber scenarios, nine of them
 [concurrency scenarios](#concurrency-scenarios--part-of-the-default-run))
 drives the deployed chaincode through the Fabric
 Gateway SDK. It expects the network recipe from
@@ -247,8 +247,8 @@ mvn -Pe2e verify -Dvdr.e2e.cryptoPath=/path/to/crypto-config/peerOrganizations/o
 
 ### Concurrency scenarios — part of the default run
 
-`mvn -Pe2e verify` runs the six scenarios tagged `@concurrency` along with the rest, and
-all six pass. To run only those six:
+`mvn -Pe2e verify` runs the nine scenarios tagged `@concurrency` along with the rest, and
+all nine pass. To run only those nine:
 
 ```bash
 mvn -Pe2e verify -Dit.test=RunCucumberIT -Dcucumber.filter.tags='@concurrency'
@@ -267,6 +267,9 @@ revocation registry updates:
 | B0 | control: two independent registries, each issuer re-checks the other before revoking, run **sequentially** | green |
 | B1u | characterisation of the same check-then-revoke run **concurrently**: both revocations commit as `VALID` and both registries end at version 1, because the client-side re-check forms no read set and the two transactions therefore have disjoint read and write sets | green |
 | B1 | the same race with each revocation made conditional on the other registry: exactly one commits as `VALID`, the other is invalidated with `MVCC_READ_CONFLICT`, and one registry ends at version 1 with the other still at 0 | green |
+| B1u-v1 | B1u on two [v1 registries](#anoncreds-v1-profile): each revocation publishes a new status list, and both commit | green |
+| B1-v1 | B1 on two v1 registries: exactly one commits, the other is invalidated with `MVCC_READ_CONFLICT` | green |
+| B1-mixed | B1 with one v1 and one v2 registry guarding each other: the guard reads only the version, so it works across profiles, with B1's outcome | green |
 
 B1u asserts what the unconditional update path measurably does, not what one might want it
 to do: "at most one of the two revocations takes effect" is not a property of
@@ -504,12 +507,54 @@ conditional revocations takes effect" therefore holds only if **every** competin
 takes the guarded path and names the others as guards; if one writes on the unconditional
 path, its revocation and a guarded one can both take effect.
 
+### AnonCreds v1 profile
+
+Agent frameworks in use today issue and verify AnonCreds **v1** credentials only (CL
+signatures, `CL_ACCUM` revocation, status lists). So that they can use this registry, it
+also accepts the three v1 objects that carry issuer keys and revocation state, in the
+shapes of the AnonCreds v1 specification, under their own identifier path
+`<issuer-did>/anoncreds/v1/<TYPE>/<UUIDv7>`. The v2 transactions and their validation
+are unchanged. The normative text is §8.7 of the
+[method specification](docs/anoncreds-method.md#87-the-anoncreds-v1-profile).
+
+| Transaction | Type | Parameters | Returns |
+|---|---|---|---|
+| `createCredDefV1` | SUBMIT | `id` (`<issuer-did>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>`), `credDefJson` (`{issuerId, schemaId, type: "CL", tag, value: {primary, revocation?}}`), `jwt` | created record `{id, issuerId, schemaId, type, tag, value, ownerId, createdAt}` |
+| `createRevRegDefV1` | SUBMIT | `id` (`<issuer-did>/anoncreds/v1/REV_REG_DEF/<UUIDv7>`), `revRegDefJson` (`{issuerId, revocDefType: "CL_ACCUM", credDefId, tag, value: {publicKeys: {accumKey: {z}}, maxCredNum, tailsLocation, tailsHash}}`), `jwt` | created record `{id, issuerId, revocDefType, credDefId, tag, value, ownerId, createdAt}` |
+
+The definition reads and the revocation transactions route by their identifier: a
+`/anoncreds/v1/` id takes the v1 path, anything else the v2 path as before. `getCredDef`
+and `getRevRegDef` resolve v1 definitions that way. The five transactions of
+[revocation registry entries](#revocation-registry-entries) keep their names and take a
+v1 **status list** in place of `accumValue`:
+
+- the submitted list is exactly `{issuerId, revRegDefId, revocationList, currentAccumulator}`;
+  `revocationList` holds only the integers 0 and 1, and its length must equal the
+  definition's `maxCredNum`;
+- the registry adds `timestamp` (transaction time, Unix seconds, never from the payload) and
+  the audit `version`, which advances exactly as for a v2 entry;
+- `getRevRegEntryHistory` returns `{txId, timestamp, deleted, revocationList, currentAccumulator, version}`
+  per revision, oldest first;
+- `updateRevRegEntryIfGuardsUnchanged` works on a v1 list, and a guard may name a registry
+  of either profile: a v1 list is stored in the same namespace as a v2 entry, and a guard
+  compares only the version.
+
+The checks are formal, as on the v2 path: exact field sets, JSON types, decimal strings for
+the CL key, space-separated hex groups for group elements, `maxCredNum` from 1 to 32768,
+base58 `tailsHash`, and a strict JSON reading (no repeated member names, nothing after the
+object). The chaincode verifies no CL cryptography, does not check the accumulator against
+the list, and neither hosts nor fetches tails files. A v1 credential definition references a
+schema published with `createSchema` (the v1 schema shape is the same), and the `list*`
+transactions do not include v1 definitions.
+
 ## Wire encodings and type identifiers
 
 ### Type allowlist
 
 `type` values are validated against an allowlist (never a blocklist), so retired or
-foreign scheme names — e.g. the AnonCreds v1 `CL_ACCUM` — are illegal by construction:
+foreign scheme names — e.g. the AnonCreds v1 `CL_ACCUM` — are illegal on the v2 path by
+construction (v1 objects go through the [v1 profile](#anoncreds-v1-profile), which accepts
+only `CL` and `CL_ACCUM`):
 
 | Field | Legal values |
 |---|---|
@@ -579,6 +624,11 @@ Payloads are canonical JSON (sorted keys, deterministic across endorsers).
 | `RevRegEntryCreated` | `createRevRegEntry` | `{revRegDefId, accumValue, version}` |
 | `RevRegEntryUpdated` | `updateRevRegEntry`, `updateRevRegEntryIfGuardsUnchanged` | `{revRegDefId, accumValue, version}` |
 
+The [v1 profile](#anoncreds-v1-profile) emits the same events: `createCredDefV1` and
+`createRevRegDefV1` emit `CredDefCreated` and `RevRegDefCreated` with the payloads above,
+and a v1 status list's `RevRegEntryCreated` and `RevRegEntryUpdated` carry
+`{revRegDefId, currentAccumulator, version}`.
+
 `RevRegEntryUpdated` is the event holders of VB20-accumulator-backed credentials must
 subscribe to: after
 every accumulator change a holder has to refresh their witness or they can no longer
@@ -595,7 +645,9 @@ response, not to witness-refresh subscribers. `EVALUATE` transactions emit nothi
 ## Record timestamps
 
 Every record carries `createdAt`, and the two mutable record types (DID documents and
-revocation registry entries) also carry `updatedAt`, as ISO-8601 strings. Both are
+revocation registry entries, v1 status lists included) also carry `updatedAt`, as ISO-8601
+strings. A v1 status list also carries `timestamp`, the same transaction time in Unix
+seconds, as the v1 specification shapes it. Both are
 service-controlled and always present: any client-supplied value in a submitted payload
 is overwritten, and reads never return `null` for them. An `updateDid` carries the
 original `createdAt` over to the replacement document, so an update cannot restamp the
@@ -623,6 +675,8 @@ convention every registered AnonCreds objects method uses — `did:indy` writes
 | Schema | `<issuer-did>/anoncreds/v2/SCHEMA/<UUIDv7>` |
 | Credential definition | `<issuer-did>/anoncreds/v2/PUBLIC_CRED_DEF/<UUIDv7>` |
 | Revocation registry definition | `<issuer-did>/anoncreds/v2/REV_REG_DEF/<UUIDv7>` |
+| v1 credential definition (CL) | `<issuer-did>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>` |
+| v1 revocation registry definition (`CL_ACCUM`) | `<issuer-did>/anoncreds/v1/REV_REG_DEF/<UUIDv7>` |
 | DID | `did:<method>:<method-specific-id>` (DID Core syntax, **enforced**; no method privileged) |
 
 For example, for the issuer `did:vdr:018f6c02-3a5e-7cbb-9d3e-5f2a4b6c8d0e`:
@@ -641,10 +695,12 @@ Segment by segment:
   can mint an identifier rooted at a DID it does not control.
 - **`v2`** versions the AnonCreds *object shapes*, not this registry's method specification.
   Both registered methods sit at `v0`, which denotes the legacy Indy-era shapes; this registry
-  publishes AnonCreds v2 objects (see the [type allowlist](#type-allowlist)).
+  publishes AnonCreds v2 objects (see the [type allowlist](#type-allowlist)). The
+  [v1 profile](#anoncreds-v1-profile) uses `v1` in the same sense, for AnonCreds v1 shapes.
 - **`PUBLIC_CRED_DEF`** is preferred over `did:indy`'s `CLAIM_DEF`, which is Indy ledger
   transaction vocabulary for a CL-signature credential definition — an AnonCreds v1 construct
-  this registry rejects by construction. It also states what is actually published: only the
+  the v2 path rejects by construction, and which the v1 profile publishes under the same
+  `PUBLIC_CRED_DEF` token. It also states what is actually published: only the
   public half of the credential definition ever reaches the ledger.
 - **`<UUIDv7>`** carries an embedded millisecond timestamp, so ids sort by creation time.
 
