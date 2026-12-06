@@ -5,11 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.cucumber.datatable.DataTable;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
-import io.github.snktibor.vdr.TestVectors;
 import io.github.snktibor.vdr.e2e.entity.EntityHandlerRegistry;
 import io.github.snktibor.vdr.e2e.support.ConcurrentSubmission;
 import io.github.snktibor.vdr.e2e.support.GuardsJson;
@@ -18,6 +18,7 @@ import io.github.snktibor.vdr.e2e.support.ScenarioContext;
 import io.github.snktibor.vdr.e2e.support.TransactionExecutor;
 import io.github.snktibor.vdr.e2e.support.TransactionOutcome;
 import io.github.snktibor.vdr.e2e.support.TransactionResult;
+import io.github.snktibor.vdr.util.JsonUtil;
 import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -81,6 +82,11 @@ public class ConcurrencySteps {
         registry.independentRegistry().provision(handle);
     }
 
+    @Given("an independent v1 revocation registry {string} exists with its own issuer")
+    public void anIndependentV1RegistryExists(final String handle) {
+        registry.independentRegistry().provisionV1(handle);
+    }
+
     @When("the issuer of {string} observes that {string} is still unrevoked")
     public void theIssuerObservesTheOtherRegistry(final String observer, final String target) {
         final long version = currentVersion(target);
@@ -121,7 +127,7 @@ public class ConcurrencySteps {
                         ownerOf(handle),
                         keyPairOf(handle),
                         revRegDefIdOf(handle),
-                        TestVectors.accumValue(accumAlias)));
+                        registry.independentRegistry().revocationValue(handle, accumAlias)));
     }
 
     /**
@@ -140,7 +146,8 @@ public class ConcurrencySteps {
         for (final Map<String, String> row : table.asMaps()) {
             final String handle = row.get("registry");
             final String guards = row.get(GUARD_COLUMN);
-            final String accumValue = TestVectors.accumValue(row.get("accumulator"));
+            final String accumValue =
+                    registry.independentRegistry().revocationValue(handle, row.get("accumulator"));
             if (guards == null || guards.trim().isEmpty()) {
                 submissions.add(
                         ConcurrentSubmission.signed(
@@ -352,6 +359,29 @@ public class ConcurrencySteps {
                                 + versions
                                 + ". "
                                 + diagnostics());
+    }
+
+    /**
+     * Reads the registry's history from the peer's history index and checks the versions it lists,
+     * in order, each carrying the time of its transaction.
+     */
+    @Then("the history of {string} should list versions {string} oldest first, each with a time")
+    public void theHistoryShouldListVersions(final String handle, final String expected) {
+        final String response;
+        try {
+            response = executor.evaluate("getRevRegEntryHistory", revRegDefIdOf(handle));
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not read the history of '" + handle + "'", e);
+        }
+        final JsonNode history = JsonUtil.readTree(response);
+        final List<String> versions = new ArrayList<>();
+        for (final JsonNode revision : history) {
+            assertTrue(
+                    revision.path("timestamp").isTextual(),
+                    () -> "A revision of '" + handle + "' carries no time: " + response);
+            versions.add(revision.path("version").asText());
+        }
+        assertEquals(expected, String.join(",", versions), () -> "History: " + response);
     }
 
     @Then("the last transaction outcome should be {string}")

@@ -106,3 +106,63 @@ Feature: Concurrent revocation registry writes
         And 1 concurrent submission should have been refused by its guard
         And 1 concurrent submission should have outcome "MVCC_CONFLICT"
         And exactly 1 of the independent registries should be at version 1 and the other at version 0
+
+    @toctou @v1
+    # B1u on the v1 profile. Each issuer revokes by publishing a new status list (CL_ACCUM) instead
+    # of a new accumulator point; the unconditional update still reads only its own registry, so
+    # the two submissions share no key and both commit.
+    Scenario: B1u-v1. Characterisation on v1 registries — without a guard, both revocations commit
+        Given an independent v1 revocation registry "registry-x" exists with its own issuer
+        And an independent v1 revocation registry "registry-y" exists with its own issuer
+        And retrying is disabled for this scenario
+        When the issuer of "registry-x" observes that "registry-y" is still unrevoked
+        And the issuer of "registry-y" observes that "registry-x" is still unrevoked
+        And the following accumulator updates are endorsed against the same state and submitted together:
+            | label | registry   | accumulator     |
+            | x     | registry-x | accum-x-revoked |
+            | y     | registry-y | accum-y-revoked |
+        Then no concurrent submission should have failed on endorsement or on the network
+        And exactly 2 concurrent submissions should be committed
+        And the registry "registry-x" should be at version 1
+        And the registry "registry-y" should be at version 1
+        And the history of "registry-x" should list versions "0,1" oldest first, each with a time
+
+    @toctou @v1
+    # B1 on the v1 profile: the same guard, unchanged, over status lists. It compares versions
+    # only, and a v1 list carries one under the same key a v2 entry would.
+    Scenario: B1-v1. With mutual guards on v1 registries, at most one revocation commits
+        Given an independent v1 revocation registry "registry-x" exists with its own issuer
+        And an independent v1 revocation registry "registry-y" exists with its own issuer
+        And retrying is disabled for this scenario
+        When the issuer of "registry-x" observes that "registry-y" is still unrevoked
+        And the issuer of "registry-y" observes that "registry-x" is still unrevoked
+        And the following accumulator updates are endorsed against the same state and submitted together:
+            | label | registry   | accumulator     | guard      |
+            | x     | registry-x | accum-x-revoked | registry-y |
+            | y     | registry-y | accum-y-revoked | registry-x |
+        Then at most 1 of the revocations should have taken effect
+        And no concurrent submission should have failed for a reason other than its guard
+        And exactly 1 concurrent submission should be committed
+        And 1 concurrent submission should have been refused by its guard
+        And 1 concurrent submission should have outcome "MVCC_CONFLICT"
+        And exactly 1 of the independent registries should be at version 1 and the other at version 0
+
+    @toctou @v1
+    # One registry of each profile. The v1 list is guarded by the v2 entry and the v2 entry by the
+    # v1 list, so the guard crosses profiles in both directions.
+    Scenario: B1-mixed. A v1 and a v2 registry guarding each other: at most one revocation commits
+        Given an independent v1 revocation registry "registry-x" exists with its own issuer
+        And an independent revocation registry "registry-y" exists with its own issuer
+        And retrying is disabled for this scenario
+        When the issuer of "registry-x" observes that "registry-y" is still unrevoked
+        And the issuer of "registry-y" observes that "registry-x" is still unrevoked
+        And the following accumulator updates are endorsed against the same state and submitted together:
+            | label | registry   | accumulator     | guard      |
+            | x     | registry-x | accum-x-revoked | registry-y |
+            | y     | registry-y | accum-y-revoked | registry-x |
+        Then at most 1 of the revocations should have taken effect
+        And no concurrent submission should have failed for a reason other than its guard
+        And exactly 1 concurrent submission should be committed
+        And 1 concurrent submission should have been refused by its guard
+        And 1 concurrent submission should have outcome "MVCC_CONFLICT"
+        And exactly 1 of the independent registries should be at version 1 and the other at version 0
