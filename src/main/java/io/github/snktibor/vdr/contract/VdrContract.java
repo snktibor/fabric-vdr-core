@@ -310,7 +310,8 @@ public class VdrContract implements ContractInterface {
     }
 
     /**
-     * Lists all registered Credential Definitions on the ledger.
+     * Lists all registered Credential Definitions on the ledger: the v2 ones, then the v1 ones. The
+     * identifier tells the two apart ({@code /anoncreds/v1/}), and with it the shape of the value.
      *
      * @param ctx The custom SSI transaction context.
      * @return A JSON array containing all credential definition registry entries.
@@ -320,7 +321,8 @@ public class VdrContract implements ContractInterface {
         return execute(
                 () ->
                         toEntryList(
-                                ctx.getServices().getCredentialDefinitionService().listCredDefs()));
+                                ctx.getServices().getCredentialDefinitionService().listCredDefs(),
+                                ctx.getServices().getAnonCredsV1Service().listCredDefs()));
     }
 
     /**
@@ -425,14 +427,19 @@ public class VdrContract implements ContractInterface {
     }
 
     /**
-     * Lists all registered Revocation Registry Definitions on the ledger.
+     * Lists all registered Revocation Registry Definitions on the ledger: the v2 ones, then the v1
+     * ones, told apart by the identifier as in {@link #listCredDefs}.
      *
      * @param ctx The custom SSI transaction context.
      * @return A JSON array containing all revocation registry definition registry entries.
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String listRevRegDefs(final SsiContext ctx) {
-        return execute(() -> toEntryList(ctx.getServices().getRevRegDefService().listRevRegDefs()));
+        return execute(
+                () ->
+                        toEntryList(
+                                ctx.getServices().getRevRegDefService().listRevRegDefs(),
+                                ctx.getServices().getAnonCredsV1Service().listRevRegDefs()));
     }
 
     /**
@@ -774,21 +781,23 @@ public class VdrContract implements ContractInterface {
     }
 
     /**
-     * Converts a list of {@link RegistryEntry} objects into a canonical JSON array string. Each
-     * entry in the resulting JSON array will contain an "id" field and a "value" field representing
-     * the serialized domain object.
+     * Converts lists of {@link RegistryEntry} objects into one canonical JSON array string, in the
+     * order given. Each entry in the resulting JSON array will contain an "id" field and a "value"
+     * field representing the serialized domain object.
      *
-     * @param <T> The type of the domain object held within the {@link RegistryEntry}.
-     * @param entries The list of {@link RegistryEntry} objects to convert.
+     * @param entryLists The lists of {@link RegistryEntry} objects to convert.
      * @return A canonical JSON array string of the entries.
      */
-    private <T> String toEntryList(final List<RegistryEntry<T>> entries) {
+    @SafeVarargs
+    private String toEntryList(final List<? extends RegistryEntry<?>>... entryLists) {
         final ArrayNode results = JsonUtil.arrayNode();
-        for (final RegistryEntry<T> entry : entries) {
-            final ObjectNode item = JsonUtil.objectNode();
-            item.put("id", entry.getId());
-            item.set("value", JsonUtil.readTree(JsonUtil.toCanonicalJson(entry.getValue())));
-            results.add(item);
+        for (final List<? extends RegistryEntry<?>> entries : entryLists) {
+            for (final RegistryEntry<?> entry : entries) {
+                final ObjectNode item = JsonUtil.objectNode();
+                item.put("id", entry.getId());
+                item.set("value", JsonUtil.readTree(JsonUtil.toCanonicalJson(entry.getValue())));
+                results.add(item);
+            }
         }
         return JsonUtil.toCanonicalJson(results);
     }

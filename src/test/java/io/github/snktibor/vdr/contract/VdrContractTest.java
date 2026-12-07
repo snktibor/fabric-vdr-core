@@ -28,10 +28,12 @@ import io.github.snktibor.vdr.logic.RevRegDefService;
 import io.github.snktibor.vdr.logic.RevRegEntryService;
 import io.github.snktibor.vdr.logic.SchemaService;
 import io.github.snktibor.vdr.logic.VdrTypes;
+import io.github.snktibor.vdr.model.CredDefV1Record;
 import io.github.snktibor.vdr.model.CredentialDefinitionRecord;
 import io.github.snktibor.vdr.model.DidDocument;
 import io.github.snktibor.vdr.model.RecordStatus;
 import io.github.snktibor.vdr.model.RevRegDefRecord;
+import io.github.snktibor.vdr.model.RevRegDefV1Record;
 import io.github.snktibor.vdr.model.RevRegEntryRecord;
 import io.github.snktibor.vdr.model.RevStatusListRecord;
 import io.github.snktibor.vdr.model.SchemaRecord;
@@ -400,6 +402,7 @@ class VdrContractTest {
         when(services.getCredentialDefinitionService()).thenReturn(credentialDefinitionService);
         when(credentialDefinitionService.listCredDefs())
                 .thenReturn(List.of(new RegistryEntry<>(CRED_DEF_ID, crecord)));
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
 
         final String result = contract.listCredDefs(ctx);
 
@@ -496,6 +499,7 @@ class VdrContractTest {
         when(services.getRevRegDefService()).thenReturn(revRegDefService);
         when(revRegDefService.listRevRegDefs())
                 .thenReturn(List.of(new RegistryEntry<>(REV_REG_DEF_ID, rrecord)));
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
 
         final String result = contract.listRevRegDefs(ctx);
 
@@ -811,6 +815,62 @@ class VdrContractTest {
         contract.createCredDefV1(ctx, id, json, "jwt");
 
         verify(anonCredsV1Service).createCredDef(ISSUER_DID, id, json);
+    }
+
+    /** Verifies the list transactions return the v1 definitions after the v2 ones. */
+    @Test
+    void listTransactionsAppendTheV1Definitions() {
+        final VdrContract contract = new VdrContract();
+        final String v1CredDefId =
+                ISSUER_DID + "/anoncreds/v1/PUBLIC_CRED_DEF/018f6c06-4d13-7b58-b0e2-3a91c4d7e2f0";
+        final CredentialDefinitionRecord v2CredDef = new CredentialDefinitionRecord();
+        v2CredDef.setId(CRED_DEF_ID);
+        final CredDefV1Record v1CredDef =
+                new CredDefV1Record(
+                        v1CredDefId,
+                        ISSUER_DID,
+                        SCHEMA_ID,
+                        "CL",
+                        "default",
+                        JsonUtil.objectNode(),
+                        ISSUER_DID,
+                        TX_TIME.toString());
+        final RevRegDefRecord v2RevRegDef = new RevRegDefRecord();
+        v2RevRegDef.setId(REV_REG_DEF_ID);
+        final RevRegDefV1Record v1RevRegDef =
+                new RevRegDefV1Record(
+                        V1_REV_REG_DEF_ID,
+                        ISSUER_DID,
+                        "CL_ACCUM",
+                        v1CredDefId,
+                        "default",
+                        JsonUtil.objectNode(),
+                        ISSUER_DID,
+                        TX_TIME.toString());
+        when(ctx.getServices()).thenReturn(services);
+        when(services.getCredentialDefinitionService()).thenReturn(credentialDefinitionService);
+        when(services.getRevRegDefService()).thenReturn(revRegDefService);
+        when(services.getAnonCredsV1Service()).thenReturn(anonCredsV1Service);
+        when(credentialDefinitionService.listCredDefs())
+                .thenReturn(List.of(new RegistryEntry<>(CRED_DEF_ID, v2CredDef)));
+        when(anonCredsV1Service.listCredDefs())
+                .thenReturn(List.of(new RegistryEntry<>(v1CredDefId, v1CredDef)));
+        when(revRegDefService.listRevRegDefs())
+                .thenReturn(List.of(new RegistryEntry<>(REV_REG_DEF_ID, v2RevRegDef)));
+        when(anonCredsV1Service.listRevRegDefs())
+                .thenReturn(List.of(new RegistryEntry<>(V1_REV_REG_DEF_ID, v1RevRegDef)));
+
+        final JsonNode credDefs = JsonUtil.readTree(contract.listCredDefs(ctx));
+        final JsonNode revRegDefs = JsonUtil.readTree(contract.listRevRegDefs(ctx));
+
+        assertEquals(2, credDefs.size());
+        assertEquals(CRED_DEF_ID, credDefs.get(0).get("id").asText());
+        assertEquals(v1CredDefId, credDefs.get(1).get("id").asText());
+        assertEquals("CL", credDefs.get(1).get("value").get("type").asText());
+        assertEquals(2, revRegDefs.size());
+        assertEquals(REV_REG_DEF_ID, revRegDefs.get(0).get("id").asText());
+        assertEquals(V1_REV_REG_DEF_ID, revRegDefs.get(1).get("id").asText());
+        assertEquals("CL_ACCUM", revRegDefs.get(1).get("value").get("revocDefType").asText());
     }
 
     /** Verifies a v1 identifier reaches the v1 service and never the v2 one. */

@@ -370,7 +370,7 @@ scan the whole namespace (no pagination).
 |---|---|---|---|
 | `createCredDef` | SUBMIT | `id` (DID URL rooted at the issuer DID, see [Identifiers](#identifiers)), `schemaId`, `type` (allowlisted, see [below](#wire-encodings-and-type-identifiers)), `tag`, `publicMetadataJson` (JSON object), `jwt` | created credential definition record |
 | `getCredDef` | EVALUATE | `id` | credential definition record |
-| `listCredDefs` | EVALUATE | — | array of all credential definition entries |
+| `listCredDefs` | EVALUATE | — | array of all credential definition entries, v2 then v1 |
 
 ### Revocation registry definitions
 
@@ -378,7 +378,7 @@ scan the whole namespace (no pagination).
 |---|---|---|---|
 | `createRevRegDef` | SUBMIT | `id` (DID URL rooted at the issuer DID, see [Identifiers](#identifiers)), `credDefId`, `type` (allowlisted), `publicKeysJson` (exact shape, see [below](#wire-encodings-and-type-identifiers)), `maxCredNum` (number), `jwt` | created revocation registry definition record |
 | `getRevRegDef` | EVALUATE | `id` | revocation registry definition record |
-| `listRevRegDefs` | EVALUATE | — | array of all revocation registry definition entries |
+| `listRevRegDefs` | EVALUATE | — | array of all revocation registry definition entries, v2 then v1 |
 
 ### Revocation registry entries
 
@@ -544,8 +544,8 @@ the CL key, space-separated hex groups for group elements, `maxCredNum` from 1 t
 base58 `tailsHash`, and a strict JSON reading (no repeated member names, nothing after the
 object). The chaincode verifies no CL cryptography, does not check the accumulator against
 the list, and neither hosts nor fetches tails files. A v1 credential definition references a
-schema published with `createSchema` (the v1 schema shape is the same), and the `list*`
-transactions do not include v1 definitions.
+schema published with `createSchema` (the v1 schema shape is the same). `listCredDefs` and
+`listRevRegDefs` return the v1 definitions after the v2 ones; the identifier tells them apart.
 
 ## Wire encodings and type identifiers
 

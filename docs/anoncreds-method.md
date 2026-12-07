@@ -1029,6 +1029,8 @@ Transactions that create a definition are separate for each profile: `createCred
 
 Each path accepts only its own identifiers. A v2 creation transaction rejects a v1 identifier as `INVALID_ARGUMENT`, and the v1 creation transactions reject a v2 identifier the same way.
 
+`listCredDefs` and `listRevRegDefs` return the definitions of both profiles: first the v2 entries, then the v1 entries. The identifier of an entry tells a client which shape its `value` has.
+
 #### 8.7.2 Credential definition (CL)
 
 1. The publisher MUST mint an identifier of the form `<issuer-did>/anoncreds/v1/PUBLIC_CRED_DEF/<UUIDv7>`.
@@ -1121,7 +1123,6 @@ The reference implementation measures this on a live network with the scenarios 
 
 - **Cryptography.** As for v2, the chain checks form and references only. A malformed group element that matches the textual form is stored, and a v1 library rejects it on use.
 - **Tails files.** The registry neither hosts nor checks them ([§8.7.3](#873-revocation-registry-definition-cl_accum)).
-- **Listing.** `listCredDefs` and `listRevRegDefs` scan the v2 namespaces only. No transaction lists v1 definitions.
 - **v1 schema identifiers.** A v1 credential definition references a schema under its v2 path ([§8.7.1](#871-identifiers-and-routing)).
 
 ---
@@ -1442,7 +1443,7 @@ Deployments MAY use any DID method whose documents can be registered here in the
 
 ### 11.9 The v1 profile
 
-[§8.7.7](#877-what-the-profile-does-not-cover) lists what the profile leaves out: cryptographic checks, tails files, listing, and a schema path of its own. One more item is open. The tests of the reference implementation submit v1 objects of the right shape whose group elements and keys are not genuine ones, because the chain checks only the form. No v1 agent framework has published to or resolved from this registry yet, so interoperability with one is still to be shown.
+[§8.7.7](#877-what-the-profile-does-not-cover) lists what the profile leaves out: cryptographic checks, tails files, and a schema path of its own. One more item is open. The tests of the reference implementation submit v1 objects of the right shape whose group elements and keys are not genuine ones, because the chain checks only the form. No v1 agent framework has published to or resolved from this registry yet, so interoperability with one is still to be shown.
 
 ---
 
@@ -1476,11 +1477,12 @@ Deployments MAY use any DID method whose documents can be registered here in the
 
 ### 0.4.0 (2026-12-06)
 
-Added the AnonCreds v1 profile. Nothing that existed changed.
+Added the AnonCreds v1 profile. Nothing that existed changed, except that two list transactions now return v1 entries too.
 
 - Specified the v1 profile ([§8.7](#87-the-anoncreds-v1-profile)): CL credential definitions, `CL_ACCUM` revocation registry definitions and revocation status lists, under `<issuer-did>/anoncreds/v1/<TYPE>/<UUIDv7>`. Agent frameworks in use today speak v1 only.
 - Two new transactions, `createCredDefV1` and `createRevRegDefV1`. The read and revocation transactions route by the version segment of the identifier.
 - The conditional update works on v1 status lists, and a guard may name a registry of either profile ([§8.7.5](#875-conditional-update-across-profiles)).
+- `listCredDefs` and `listRevRegDefs` return the v1 definitions after the v2 ones ([§8.7.1](#871-identifiers-and-routing)).
 - Recorded the open items of the profile ([§11.9](#119-the-v1-profile)).
 
 ### 0.3.2 (2026-11-01)

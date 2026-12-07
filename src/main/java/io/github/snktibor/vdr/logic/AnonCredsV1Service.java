@@ -5,6 +5,7 @@ import io.github.snktibor.vdr.exception.VdrException;
 import io.github.snktibor.vdr.ledger.ChaincodeEventEmitter;
 import io.github.snktibor.vdr.ledger.CredDefV1Registry;
 import io.github.snktibor.vdr.ledger.KeyRevision;
+import io.github.snktibor.vdr.ledger.RegistryEntry;
 import io.github.snktibor.vdr.ledger.RevRegDefV1Registry;
 import io.github.snktibor.vdr.ledger.RevStatusListRegistry;
 import io.github.snktibor.vdr.ledger.SchemaRegistry;
@@ -155,6 +156,15 @@ public class AnonCredsV1Service {
     }
 
     /**
+     * Lists the v1 credential definitions.
+     *
+     * @return every stored v1 credential definition with its identifier
+     */
+    public List<RegistryEntry<CredDefV1Record>> listCredDefs() {
+        return credDefRegistry.listAll();
+    }
+
+    /**
      * Creates a v1 revocation registry definition owned by the issuer its identifier names.
      *
      * <p>The referenced credential definition must be a v1 one, from the same issuer, and must
@@ -234,6 +244,15 @@ public class AnonCredsV1Service {
             throw VdrException.notFound("revregdef", normalizedId);
         }
         return record;
+    }
+
+    /**
+     * Lists the v1 revocation registry definitions.
+     *
+     * @return every stored v1 revocation registry definition with its identifier
+     */
+    public List<RegistryEntry<RevRegDefV1Record>> listRevRegDefs() {
+        return revRegDefRegistry.listAll();
     }
 
     /**
