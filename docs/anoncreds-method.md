@@ -1443,7 +1443,7 @@ Deployments MAY use any DID method whose documents can be registered here in the
 
 ### 11.9 The v1 profile
 
-[§8.7.7](#877-what-the-profile-does-not-cover) lists what the profile leaves out: cryptographic checks, tails files, and a schema path of its own. One more item is open. The tests of the reference implementation submit v1 objects of the right shape whose group elements and keys are not genuine ones, because the chain checks only the form. No v1 agent framework has published to or resolved from this registry yet, so interoperability with one is still to be shown.
+[§8.7.7](#877-what-the-profile-does-not-cover) lists what the profile leaves out: cryptographic checks, tails files, and a schema path of its own. The tests of the reference implementation submit v1 objects of the right shape whose group elements and keys are not genuine ones, because the chain checks only the form. Genuine objects have been tried outside those tests: a Credo 0.7.5 agent, through an AnonCreds registry written for this method, published a credential definition, a revocation registry definition and status lists made by anoncreds-rs. The chaincode accepted them unchanged, and three Credo agents issued, verified and revoked a credential against them. One framework is not all of them: ACA-Py has not been tried.
 
 ---
 
